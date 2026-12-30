@@ -592,6 +592,34 @@ window.onresize = () => {
   cursor: help;
 }
 
+.limit-hint {
+  margin-left: 10px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+}
+
+.limit-field {
+  display: grid;
+  gap: 8px;
+}
+
+.limit-label,
+.limit-control {
+  display: flex;
+  align-items: center;
+}
+
+.limit-label {
+  gap: 6px;
+  color: var(--el-text-color-regular);
+  font-size: 13px;
+}
+
+.help-icon {
+  color: var(--el-text-color-secondary);
+  cursor: help;
+}
+
 .perm-expand {
   margin-bottom: 5px;
   --el-border-radius-base: 4px;

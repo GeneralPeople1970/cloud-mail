@@ -15,6 +15,7 @@ const zh = {
 	notExistDomain: '不存在的邮箱域名',
 	isDelAccount: '该邮箱已被注销',
 	isRegAccount: '该邮箱已被注册',
+	notOwner: '基础邮箱不属于您',
 	accountLimit: '添加邮箱数量到达限制',
 	folderLimit: '文件夹数量已达上限',
 	invalidFolderCount: '文件夹数量上限必须是 0 到 99999 之间的整数',

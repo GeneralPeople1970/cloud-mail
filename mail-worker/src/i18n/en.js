@@ -15,6 +15,7 @@ const en = {
 	notExistDomain: 'Email domain does not exist',
 	isDelAccount: 'This Email has been deleted',
 	isRegAccount: 'This Email is already registered',
+	notOwner: 'Base email does not belong to you',
 	accountLimit: 'Email address limit reached',
 	folderLimit: 'Folder limit reached',
 	invalidFolderCount: 'The folder limit must be a whole number from 0 to 99999.',

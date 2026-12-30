@@ -334,6 +334,14 @@ const props = defineProps({
     type: Boolean,
     default: true
   },
+  allowDelete: {
+    type: Boolean,
+    default: true
+  },
+  showCheckbox: {
+    type: Boolean,
+    default: true
+  },
   type: {
     type: String,
     default: 'email'
@@ -426,13 +434,13 @@ defineExpose({
   deleteEmail,
   addItem,
   handleList,
+  getSelectedMails,
   emailList,
   firstLoad,
   loading,
   latestEmail,
   noLoading,
-  total,
-  getSelectedMails
+  total
 })
 
 onActivated(() => {
@@ -451,6 +459,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  listRequestId++
   clearInterval(timer)
 })
 
@@ -818,7 +827,6 @@ function handleCheckAllChange(val) {
   } else {
     emailList.forEach(item => item.checked = false);
   }
-  isIndeterminate.value = false;
 }
 
 // 获取选中的邮件列表id
@@ -896,21 +904,17 @@ function jumpDetails(email) {
 
 function getEmailList(refresh = false) {
 
-  if (reqLock) return Promise.resolve(false);
+  if (!refresh && (reqLock || loading.value || noLoading.value)) return Promise.resolve(false);
 
   let emailId = emailList.length > 0 ? emailList.at(-1).emailId : 0;
 
+  const requestId = ++listRequestId
   reqLock = true
 
-  if (!refresh) {
-
-    if (loading.value || noLoading.value) {
-      reqLock = false
-      return Promise.resolve(false)
-    }
-
-  } else {
+  if (refresh) {
     getSkeletonRows()
+    emailList.length = 0
+    latestEmail.value = null
     emailId = 0
     loading.value = true
     scrollTop = 0
@@ -930,6 +934,7 @@ function getEmailList(refresh = false) {
     if (props.type !== 'draft' && duration < 300 && !emailId) {
         await sleep(300 - duration)
     }
+    if (requestId !== listRequestId) return false
     firstLoad.value = false
 
     let list = data.list.map(item => ({
@@ -956,6 +961,7 @@ function getEmailList(refresh = false) {
 
     return true;
   }).finally(() => {
+    if (requestId !== listRequestId) return
     loading.value = false
     reqLock = false
     // 请求期间可能已发生删除或恢复。等旧请求结束后合并刷新，避免旧结果覆盖最新状态。
@@ -1225,6 +1231,11 @@ function renderHighlight(value, field) {
     padding-left: 15px;
     padding-right: 20px;
     justify-content: center;
+  }
+
+  .checkbox-placeholder {
+    width: 35px;
+    flex-shrink: 0;
   }
 
   .all-email-checkbox {
