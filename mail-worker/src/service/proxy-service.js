@@ -1,4 +1,7 @@
-import { parseHTML } from 'linkedom';
+import { scanTags, renderTags } from '../utils/html-tags';
+import { and, eq, or, sql } from 'drizzle-orm';
+import orm from '../entity/orm';
+import email from '../entity/email';
 import settingService from './setting-service';
 
 // 可能带远程图地址的属性；data-* 覆盖懒加载写法。
@@ -6,7 +9,7 @@ const ATTRS = ['src', 'poster', 'background', 'data-src', 'data-original', 'data
 
 const PROXY_MEDIA_TYPES = new Set([
 	'image/avif', 'image/bmp', 'image/gif', 'image/jpeg', 'image/pjpeg', 'image/png', 'image/webp',
-	'image/apng', 'image/x-icon', 'image/vnd.microsoft.icon'
+	'image/apng', 'image/x-icon', 'image/vnd.microsoft.icon', 'image/svg+xml'
 ]);
 
 const PROXY_IMAGE_EXTENSIONS = new Map([
@@ -18,34 +21,37 @@ const PROXY_IMAGE_EXTENSIONS = new Map([
 
 const PROXY_IP_PLACEHOLDER = '192.0.2.1';
 const PROXY_LINK_TTL = 3600;
-const PROXY_MAX_REDIRECTS = 5;
+const PROXY_MAX_REDIRECTS = 20;
 const PROXY_REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const encoder = new TextEncoder();
 
 const proxyService = {
 
-	// 改写单封邮件 HTML：内部读取 R2 域名，把外链图换成 /proxy?url=。
-	// 不写回数据库，只影响本次查询响应。CID / data / 本站附件不改。
-	async rewriteHtml(c, html) {
-		if (!html) {
+	// Telegram 邮件预览使用邮件 ID，让代理端按邮件正文验证图片 URL。
+	async rewriteHtml(c, html, emailId) {
+		if (!html || !emailId) {
 			return html;
 		}
 		const { r2Domain } = await settingService.query(c);
-		return this.applyRewrite(html, this.rewriter(await this.signingKey(c.env), r2Domain), r2Domain);
+		return this.applyRewrite(html, this.rewriter(emailId, r2Domain), r2Domain);
 	},
 
-	// 批量改写邮件列表的 content，R2 域名只查一次。
+	// 通过已鉴权的二开接口签发短期代理地址，不在 URL 中携带分享令牌。
 	async rewriteList(c, list) {
-		if (!list?.length) {
-			return list;
-		}
+		if (!list?.some(item => item.content)) return list;
 		const { r2Domain } = await settingService.query(c);
-		const rewriteUrl = this.rewriter(await this.signingKey(c.env), r2Domain);
+		const key = await this.signingKey(c.env);
+		const exp = String(Math.floor(Date.now() / 1000) + PROXY_LINK_TTL);
+		const rewriteUrl = async raw => {
+			const url = this.fromProxyPath(raw) || (this.shouldProxyUrl(raw, r2Domain) ? this.absoluteUrl(raw) : null);
+			if (!url) return null;
+			const signature = await crypto.subtle.sign('HMAC', key, this.signatureInput(url, exp));
+			const sig = btoa(String.fromCharCode(...new Uint8Array(signature)))
+				.replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+			return '/proxy?' + new URLSearchParams({ url, exp, sig });
+		};
 		for (const item of list) {
-			if (!item.content) {
-				continue;
-			}
-			item.content = await this.applyRewrite(item.content, rewriteUrl, r2Domain);
+			if (item.content) item.content = await this.applyRewrite(item.content, rewriteUrl, r2Domain);
 		}
 		return list;
 	},
@@ -58,33 +64,65 @@ const proxyService = {
 		return this.applyRestore(html);
 	},
 
-	// Worker 入口 /proxy：验签后代拉，只返回允许的图片类型。
-	async fetchImage(env, params) {
+	// Worker 入口 /proxy：支持短期签名链接及上游按邮件正文验证的链接。
+	async fetchImage(c, params) {
 		const rawUrl = params.get('url');
+		if (!rawUrl) return new Response(null, { status: 403 });
+		if (params.has('sig') || params.has('exp')) return this.fetchSignedImage(c, params, rawUrl);
+
+		const emailId = params.get('emailId');
+		if (!/^[1-9]\d{0,12}$/.test(emailId || '')) return new Response(null, { status: 403 });
+		try {
+			const target = this.proxyTarget(rawUrl);
+			if (!target) return new Response(null, { status: 400 });
+			const sourceForms = [rawUrl, rawUrl.replace(/&/g, '&amp;'), rawUrl.replace(/^https:/i, '')];
+			const match = await orm(c).select({ emailId: email.emailId }).from(email)
+				.where(and(
+					eq(email.emailId, Number(emailId)),
+					or(...sourceForms.map(source => sql`instr(${email.content}, ${source}) > 0`))
+				))
+				.limit(1)
+				.get();
+			if (!match) return new Response(null, { status: 403 });
+
+			return this.fetchValidatedImage(target);
+		} catch {
+			return new Response(null, { status: 502 });
+		}
+	},
+
+	async fetchSignedImage(c, params, rawUrl) {
 		const exp = params.get('exp');
-		const signature = this.decodeSignature(params.get('sig'));
-		if (!rawUrl || !/^[1-9]\d{0,12}$/.test(exp) || Number(exp) <= Math.floor(Date.now() / 1000) ||
-			!signature) {
+		const sig = params.get('sig');
+		if (!/^[1-9]\d{0,12}$/.test(exp || '') || Number(exp) <= Math.floor(Date.now() / 1000) ||
+			!/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(sig || '')) {
 			return new Response(null, { status: 403 });
 		}
 		try {
-
-			const key = await this.signingKey(env);
+			const base64 = sig.replaceAll('-', '+').replaceAll('_', '/') + '=';
+			const signature = Uint8Array.from(atob(base64), ch => ch.charCodeAt(0));
+			const key = await this.signingKey(c.env);
 			const valid = await crypto.subtle.verify('HMAC', key, signature, this.signatureInput(rawUrl, exp));
-			if (!valid) {
-				return new Response(null, { status: 403 });
-			}
+			if (!valid) return new Response(null, { status: 403 });
+			const target = this.proxyTarget(rawUrl);
+			if (!target) return new Response(null, { status: 400 });
+			return this.fetchValidatedImage(target);
+		} catch {
+			return new Response(null, { status: 502 });
+		}
+	},
 
-			let target = this.proxyTarget(rawUrl);
-
-			if (!target) {
-				return new Response(null, { status: 400 });
-			}
+	async fetchValidatedImage(initialTarget) {
+		try {
+			let target = initialTarget;
 
 			const requestOptions = {
 				redirect: 'manual',
 				// 使用文档保留地址覆盖可修改的访客 IP 头。
 				headers: {
+					'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
+					'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7',
+					'Accept-Encoding': 'gzip, deflate, br, zstd',
 					'X-Real-IP': PROXY_IP_PLACEHOLDER,
 					'CF-Connecting-IP': PROXY_IP_PLACEHOLDER
 				}
@@ -113,14 +151,30 @@ const proxyService = {
 			let type = res.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
 
 			if (!type || type === 'application/octet-stream') {
-				// 仅在响应类型缺失或通用时，按最终 URL 的路径后缀推导。
-				const extension = target.pathname.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
-				type = PROXY_IMAGE_EXTENSIONS.get(extension);
+				// 从最终 URL 去掉查询参数和片段后，按结尾扩展名推断图片类型。
+				const urlWithoutQuery = target.href.split(/[?#]/, 1)[0];
+				const extension = urlWithoutQuery.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase();
+				type = PROXY_IMAGE_EXTENSIONS.get(extension) || 'application/octet-stream';
 			}
 
 			if (!res.body || !PROXY_MEDIA_TYPES.has(type)) {
 				await res.body?.cancel();
 				return new Response(null, { status: 415 });
+			}
+
+			if (type === 'image/svg+xml') {
+				const svg = await this.sanitizeSvg(await res.text());
+				if (!svg) return new Response(null, { status: 415 });
+				return new Response(svg, {
+					status: res.status,
+					headers: new Headers({
+						'Content-Type': 'image/svg+xml',
+						'X-Content-Type-Options': 'nosniff',
+						'Content-Security-Policy': "sandbox; default-src 'none'",
+						'Referrer-Policy': 'no-referrer',
+						'Cache-Control': 'public, max-age=3600'
+					})
+				});
 			}
 
 			const headers = new Headers({
@@ -154,24 +208,30 @@ const proxyService = {
 		}
 	},
 
-	// ---------- 私有方法 ----------
+	sanitizeSvg(source) {
+		let svg = String(source || '').match(/<svg\b[\s\S]*<\/svg\s*>/i)?.[0];
+		if (!svg) return '';
 
-	decodeSignature(sig) {
-		// 32 字节的 Base64URL 签名末字符只有高 4 位有效。
-		if (!sig || !/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(sig)) {
-			return null;
-		}
-		const base64 = sig.replaceAll('-', '+').replaceAll('_', '/') + '=';
-		return Uint8Array.from(atob(base64), ch => ch.charCodeAt(0));
+		svg = svg.replace(/<!--[\s\S]*?-->|<\?[\s\S]*?\?>/g, '');
+		svg = svg.replace(/<(script|iframe|object|embed|foreignObject|audio|video|image|use|style|link|meta|animate|animateMotion|animateTransform|set|feImage)\b[^>]*>[\s\S]*?<\/\1\s*>|<(?:script|iframe|object|embed|foreignObject|audio|video|image|use|style|link|meta|animate|animateMotion|animateTransform|set|feImage)\b[^>]*\/?>/gi, '');
+		svg = svg.replace(/\s+(?:on[a-z0-9_:-]*|style|srcdoc|xml:base)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+		svg = svg.replace(/\s+((?:xlink:)?href)\s*=\s*("([^"]*)"|'([^']*)'|[^\s>]+)/gi, (attribute, name, quotedValue, doubleQuotedValue, singleQuotedValue) => {
+			const value = doubleQuotedValue ?? singleQuotedValue ?? quotedValue;
+			return value.startsWith('#') ? attribute : '';
+		});
+		svg = svg.replace(/\s+([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, (attribute, name) => {
+			return /url\s*\(/i.test(attribute) ? '' : attribute;
+		});
+
+		return svg;
 	},
 
+	// ---------- 私有方法 ----------
+
 	async signingKey(env) {
-		if (!env.jwt_secret) {
-			throw new Error('Missing jwt_secret for image proxy');
-		}
+		if (!env.jwt_secret) throw new Error('Missing jwt_secret for image proxy');
 		const algorithm = { name: 'HMAC', hash: 'SHA-256' };
 		const root = await crypto.subtle.importKey('raw', encoder.encode(env.jwt_secret), algorithm, false, ['sign']);
-		// 从现有部署密钥派生图片代理专用密钥。
 		const key = await crypto.subtle.sign('HMAC', root, encoder.encode('cloud-mail/image-proxy/v1'));
 		return crypto.subtle.importKey('raw', key, algorithm, false, ['sign', 'verify']);
 	},
@@ -180,12 +240,12 @@ const proxyService = {
 		return encoder.encode(JSON.stringify([url, exp]));
 	},
 
-	rewriter(key, r2Domain) {
-		const exp = String(Math.floor(Date.now() / 1000) + PROXY_LINK_TTL);
+	rewriter(emailId, r2Domain) {
 		return raw => {
 			const restored = this.fromProxyPath(raw);
 			const url = restored || (this.shouldProxyUrl(raw, r2Domain) ? this.absoluteUrl(raw) : null);
-			return url ? this.toProxyPath(url, exp, key) : null;
+			if (!url) return null;
+			return '/proxy?' + new URLSearchParams({ url, emailId: String(emailId) });
 		};
 	},
 
@@ -210,24 +270,43 @@ const proxyService = {
 		}
 	},
 
+	mediaTags(html) {
+		return scanTags(html, (name, tail, closing) => name === 'picture' || (!closing &&
+			(/^(img|source|video|audio|track|input|style)$/.test(name) || /\s(?:style|background)\s*=/i.test(tail))));
+	},
+
 	// 在生成代理链接前移除疑似追踪图：宽或高为 0，或宽高均为 1px 的外链图片。
 	// 检查普通、懒加载和响应式图片来源，也识别已经改写过的代理链接。
-	removeTrackingImages(document, r2Domain) {
-		const isExternal = url => this.fromProxyPath(url) || this.shouldProxyUrl(url, r2Domain);
-		const hasExternalImage = el => ATTRS.some(attr => isExternal(el.getAttribute(attr))) ||
-			el.getAttribute('srcset')?.split(',').some(candidate => isExternal(candidate.trim().split(/\s+/, 1)[0]));
+	removeTrackingImages(tags, r2Domain) {
+		const external = url => this.fromProxyPath(url) || this.shouldProxyUrl(url, r2Domain);
+		const hasExternal = tag => ATTRS.some(key => external(tag.attrs.get(key))) ||
+			tag.attrs.get('srcset')?.split(',').some(part => external(part.trim().split(/\s+/, 1)[0]));
+		const tiny = tag => {
+			const width = this.imageDimension(tag, 'width');
+			const height = this.imageDimension(tag, 'height');
+			return width === 0 || height === 0 || (width === 1 && height === 1);
+		};
 
-		for (const img of document.querySelectorAll('img')) {
-			const width = this.imageDimension(img, 'width');
-			const height = this.imageDimension(img, 'height');
-			if (width !== 0 && height !== 0 && !(width === 1 && height === 1)) {
-				continue;
-			}
-
-			// picture 的 source 也可能提供外链，命中后一起移除。
-			const picture = img.parentElement?.localName === 'picture' ? img.parentElement : null;
-			if (hasExternalImage(img) || (picture && Array.from(picture.querySelectorAll('source')).some(hasExternalImage))) {
-				(picture || img).remove();
+		let picture;
+		for (const tag of tags) {
+			if (tag.name === 'picture') {
+				if (!tag.closing) {
+					picture = { start: tag, external: false, tiny: false };
+				} else {
+					if (picture?.tiny && picture.external) {
+						picture.start.remove = true;
+						picture.start.end = tag.end;
+					}
+					picture = null;
+				}
+			} else if (tag.name === 'source' && picture && hasExternal(tag)) {
+				picture.external = true;
+			} else if (tag.name === 'img' && tiny(tag)) {
+				if (picture) picture.tiny = true;
+				if (hasExternal(tag)) {
+					tag.remove = true;
+					if (picture) picture.external = true;
+				}
 			}
 		}
 	},
@@ -235,7 +314,9 @@ const proxyService = {
 	// 优先读取内联样式，再回退到对应的 HTML 属性。
 	// 仅识别过滤规则所需的 0 和 1px，其余值返回 undefined。
 	imageDimension(img, name) {
-		const value = (img.style.getPropertyValue(name) || img.getAttribute(name) || '').replace(/\s*!important$/i, '').trim();
+		const style = img.attrs.get('style') || '';
+		const dimension = style.split(';').reverse().find(rule => rule.split(':', 1)[0].trim().toLowerCase() === name);
+		const value = (dimension?.split(':')[1] || img.attrs.get(name) || '').replace(/\s*!important$/i, '').trim();
 		if (/^(?:0+(?:\.0+)?|\.0+)(?:px|%)?$/i.test(value)) {
 			return 0;
 		}
@@ -244,73 +325,48 @@ const proxyService = {
 		}
 	},
 
-	// 解析 HTML，把 img/srcset/CSS url 等外链改成带签名的同源代理地址。
+	// Telegram 预览将图片属性、srcset 和 CSS url 改成同源代理地址。
 	async applyRewrite(html, rewriteUrl, r2Domain) {
-		const { document } = parseHTML(html);
-		this.removeTrackingImages(document, r2Domain);
+		const tags = this.mediaTags(html);
+		this.removeTrackingImages(tags, r2Domain);
 		const updates = [];
-		const rewriteAttr = async (el, attr) => {
-			const path = await rewriteUrl(el.getAttribute(attr));
-			if (path) {
-				el.setAttribute(attr, path);
+		for (const tag of tags) {
+			if (tag.remove || tag.closing) continue;
+			const { attrs } = tag;
+			for (const key of ATTRS) {
+				if (!attrs.has(key)) continue;
+				updates.push(Promise.resolve(rewriteUrl(attrs.get(key))).then(path => {
+					if (path) attrs.set(key, path);
+				}));
 			}
-		};
-
-		document.querySelectorAll('img,source,video,audio,track,input').forEach(el => {
-			ATTRS.forEach(attr => updates.push(rewriteAttr(el, attr)));
-			const srcset = el.getAttribute('srcset');
-			if (srcset) {
-				updates.push(this.rewriteSrcset(srcset, rewriteUrl).then(value => el.setAttribute('srcset', value)));
+			if (attrs.has('srcset')) {
+				updates.push(this.rewriteSrcset(attrs.get('srcset'), rewriteUrl).then(value => attrs.set('srcset', value)));
 			}
-		});
-
-		document.querySelectorAll('[background]').forEach(el => updates.push(rewriteAttr(el, 'background')));
-		document.querySelectorAll('[style]').forEach(el => {
-			updates.push(this.rewriteCssUrls(el.getAttribute('style'), rewriteUrl).then(value => el.setAttribute('style', value)));
-		});
-		document.querySelectorAll('style').forEach(el => {
-			updates.push(this.rewriteCssUrls(el.textContent, rewriteUrl).then(value => { el.textContent = value; }));
-		});
-
+			if (attrs.has('style')) {
+				updates.push(this.rewriteCssUrls(attrs.get('style'), rewriteUrl).then(value => attrs.set('style', value)));
+			}
+			if (tag.name === 'style') {
+				updates.push(this.rewriteCssUrls(tag.body, rewriteUrl).then(value => { tag.body = value; }));
+			}
+		}
 		await Promise.all(updates);
-		return document.toString();
+		return renderTags(html, tags);
 	},
 
 	// 把正文里的 /proxy?url= 还原成原始地址。
 	applyRestore(html) {
-		const { document } = parseHTML(html);
-		const restoreAttr = (el, attr) => {
-			const original = this.fromProxyPath(el.getAttribute(attr));
-			if (original) {
-				el.setAttribute(attr, original);
+		const tags = this.mediaTags(html);
+		for (const tag of tags) {
+			const { attrs } = tag;
+			for (const key of ATTRS) {
+				const original = this.fromProxyPath(attrs.get(key));
+				if (original) attrs.set(key, original);
 			}
-		};
-
-		document.querySelectorAll('img,source,video,audio,track,input').forEach(el => {
-			ATTRS.forEach(attr => restoreAttr(el, attr));
-			const srcset = el.getAttribute('srcset');
-			if (srcset) {
-				el.setAttribute('srcset', this.restoreSrcset(srcset));
-			}
-		});
-
-		document.querySelectorAll('[background]').forEach(el => restoreAttr(el, 'background'));
-		document.querySelectorAll('[style]').forEach(el => {
-			el.setAttribute('style', this.restoreCssUrls(el.getAttribute('style')));
-		});
-		document.querySelectorAll('style').forEach(el => {
-			el.textContent = this.restoreCssUrls(el.textContent);
-		});
-
-		return document.toString();
-	},
-
-	// 拼浏览器可直接请求的签名代理地址。
-	async toProxyPath(url, exp, key) {
-		const signature = await crypto.subtle.sign('HMAC', key, this.signatureInput(url, exp));
-		const sig = btoa(String.fromCharCode(...new Uint8Array(signature)))
-			.replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-		return '/proxy?' + new URLSearchParams({ url, exp, sig });
+			if (attrs.has('srcset')) attrs.set('srcset', this.restoreSrcset(attrs.get('srcset')));
+			if (attrs.has('style')) attrs.set('style', this.restoreCssUrls(attrs.get('style')));
+			if (tag.name === 'style') tag.body = this.restoreCssUrls(tag.body);
+		}
+		return renderTags(html, tags);
 	},
 
 	// 从新旧代理链接中还原原图地址，兼容编辑器输出的相对地址。

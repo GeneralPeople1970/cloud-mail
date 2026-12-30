@@ -2,108 +2,94 @@
   <div class="email-list-box">
     <emailScroll
         ref="expiredEmailScroll"
-        :get-emailList="getEmailList"
-        :email-delete="expiredEmailDelete"
-        :star-add="starAdd"
-        :star-cancel="starCancel"
+        :get-email-list="getEmailList"
         :show-star="false"
         show-user-info
         show-status
         :allow-delete="false"
-        actionLeft="4px"
+        :show-checkbox="canDelete"
+        action-left="4px"
         :show-account-icon="false"
         :time-sort="params.timeSort"
-        :item-height="65"
+        :search-params="searchParams"
+        type="all-email"
         @jump="jumpContent"
         @refresh-before="refreshBefore"
         @right-search="rightSearch"
         @selection-change="selectionChange"
-        :type="'all-email'"
     >
       <template #first>
-        <el-input
-            v-model="searchValue"
-            :placeholder="$t('searchByContent')"
-            class="search-input"
-        >
-          <template #prefix>
-            <div @click.stop="openSelect">
-              <el-select
-                  ref="mySelect"
-                  v-model="params.searchType"
-                  :placeholder="$t('select')"
-                  class="select"
-              >
-                <el-option key="3" :label="$t('sender')" :value="'name'"/>
-                <el-option key="4" :label="$t('subject')" :value="'subject'"/>
-                <el-option key="1" :label="$t('user')" :value="'user'"/>
-                <el-option key="2" :label="$t('selectEmail')" :value="'account'"/>
-              </el-select>
-              <div class="search-type">
-                <span>{{ selectTitle }}</span>
-                <Icon class="setting-icon" icon="mingcute:down-small-fill" width="20" height="20"/>
-              </div>
-            </div>
-          </template>
-        </el-input>
-        <el-select v-model="params.type" class="status-select" @change="search">
-          <el-option key="1" :label="$t('all')" value="all"/>
-          <el-option key="3" :label="$t('received')" value="receive"/>
-          <el-option key="2" :label="$t('sent')" value="send"/>
-          <el-option key="4" :label="$t('selectDeleted')" value="delete"/>
-          <el-option key="5" :label="$t('noRecipientTitle')" value="noone"/>
-        </el-select>
-        <el-select v-model="dayType" class="days-select" @change="daysChange">
-          <el-option :label="$t('expiredEmailSevenDays')" value="7"/>
-          <el-option :label="$t('expiredEmailFourteenDays')" value="14"/>
-          <el-option :label="$t('expiredEmailThirtyDays')" value="30"/>
-          <el-option :label="$t('custom')" value="custom"/>
-        </el-select>
-        <el-input-number
-            v-if="dayType === 'custom'"
-            v-model="customDays"
-            class="custom-days"
-            :min="1"
-            :max="3650"
-            :step="1"
-            size="small"
-            @change="daysChange"
-        />
-        <Icon class="icon" icon="iconoir:search" @click="search" width="20" height="20"/>
-        <Icon class="icon" @click="changeTimeSort" icon="material-symbols-light:timer-arrow-down-outline"
-              v-if="params.timeSort === 0" width="28" height="28"/>
-        <Icon class="icon" @click="changeTimeSort" icon="material-symbols-light:timer-arrow-up-outline" v-else
-              width="28" height="28"/>
+        <div class="filter-toolbar">
+          <el-select v-model="searchType" class="search-type" size="small" :aria-label="$t('searchType')">
+            <el-option :label="$t('sender')" value="sender"/>
+            <el-option :label="$t('subject')" value="subject"/>
+            <el-option :label="$t('user')" value="user"/>
+            <el-option :label="$t('selectEmail')" value="account"/>
+          </el-select>
+          <el-input
+              v-model="searchValue"
+              :placeholder="$t('searchByContent')"
+              :aria-label="$t('searchMail')"
+              class="search-input"
+              size="small"
+              clearable
+              @keyup.enter="search"
+              @clear="search"
+          />
+          <el-select v-model="params.type" class="status-select" size="small" :aria-label="$t('mailStatus')" @change="search">
+            <el-option :label="$t('all')" value="all"/>
+            <el-option :label="$t('received')" value="receive"/>
+            <el-option :label="$t('sent')" value="send"/>
+            <el-option :label="$t('selectDeleted')" value="delete"/>
+            <el-option :label="$t('noRecipientTitle')" value="noone"/>
+          </el-select>
+          <el-select v-model="dayType" class="days-select" size="small" :aria-label="$t('expiredEmail')" @change="daysChange">
+            <el-option :label="$t('expiredEmailSevenDays')" value="7"/>
+            <el-option :label="$t('expiredEmailFourteenDays')" value="14"/>
+            <el-option :label="$t('expiredEmailThirtyDays')" value="30"/>
+            <el-option :label="$t('custom')" value="custom"/>
+          </el-select>
+          <el-input-number
+              v-if="dayType === 'custom'"
+              v-model="customDays"
+              class="custom-days"
+              :aria-label="$t('custom')"
+              :min="1"
+              :max="3650"
+              :step="1"
+              size="small"
+              @change="daysChange"
+          />
+          <div class="filter-actions">
+            <MailToolbarButton :label="$t('search')" icon="iconoir:search" @click="search"/>
+            <MailToolbarButton :label="$t('sortByTime')" :aria-pressed="Boolean(params.timeSort)"
+                               :icon="params.timeSort ? 'material-symbols-light:timer-arrow-up-outline' : 'material-symbols-light:timer-arrow-down-outline'"
+                               :size="26" @click="changeTimeSort"/>
+          </div>
+        </div>
       </template>
       <template #afterReload>
-        <Icon
-            class="icon delete-selected"
-            v-if="selectedEmailCount > 0"
-            icon="uiw:delete"
-            width="16"
-            height="16"
-            @click="deleteSelected"
-        />
-        <Icon
-            class="icon clear"
-            icon="fluent:broom-sparkle-16-regular"
-            width="22"
-            height="22"
-            @click="deleteCurrentExpired"
-        />
+        <div v-if="canDelete" class="filter-actions">
+          <MailToolbarButton v-if="selectedEmailCount" :label="$t('deletePermanently')" icon="uiw:delete"
+                             :size="16" :disabled="deleting" @click="deleteSelected"/>
+          <MailToolbarButton :label="$t('clearEmail')" icon="fluent:broom-sparkle-16-regular"
+                             :size="22" :disabled="deleting" @click="deleteCurrentExpired"/>
+        </div>
       </template>
     </emailScroll>
   </div>
 </template>
 
 <script setup>
-import {computed, defineOptions, reactive, ref} from "vue";
-import {Icon} from "@iconify/vue";
+import {computed, reactive, ref} from "vue";
+import MailToolbarButton from "@/components/mail-toolbar-button/index.vue";
 import router from "@/router/index.js";
 import emailScroll from "@/components/email-scroll/index.vue";
 import {useEmailStore} from "@/store/email.js";
 import {useI18n} from "vue-i18n";
-import {starAdd, starCancel} from "@/request/star.js";
+import {trimMailSearch} from "@/utils/mail-search.js";
+import {hasPerm} from "@/perm/perm.js";
+import {useMailActions} from "@/composables/useMailActions.js";
 import {expiredEmailBatchDelete, expiredEmailDelete, expiredEmailList} from "@/request/expired-email.js";
 
 defineOptions({
@@ -112,35 +98,26 @@ defineOptions({
 
 const {t} = useI18n()
 const emailStore = useEmailStore()
-const expiredEmailScroll = ref({})
+const {changeMail} = useMailActions()
+const expiredEmailScroll = ref(null)
 const searchValue = ref('')
-const mySelect = ref()
+const searchType = ref('sender')
+const searchParams = ref({type: '', text: ''})
 const selectedEmailCount = ref(0)
 const customDays = ref(30)
 const dayType = ref('30')
+const deleting = ref(false)
+const canDelete = computed(() => hasPerm('all-email:delete'))
 
-const params = reactive({
-  timeSort: 0,
-  type: 'all',
-  userEmail: null,
-  accountEmail: null,
-  name: null,
-  subject: null,
-  searchType: 'name'
-})
-
+const params = reactive({timeSort: 0, type: 'all'})
+const searchFields = {sender: 'name', subject: 'subject', user: 'userEmail', account: 'accountEmail'}
 const currentDays = computed(() => dayType.value === 'custom' ? normalizeDays(customDays.value) : Number(dayType.value))
-
-const selectTitle = computed(() => {
-  if (params.searchType === 'user') return t('user')
-  if (params.searchType === 'account') return t('selectEmail')
-  if (params.searchType === 'name') return t('sender')
-  if (params.searchType === 'subject') return t('subject')
+const filters = computed(() => {
+  const {type, text} = searchParams.value
+  const query = {days: currentDays.value, ...params}
+  if (text) query[searchFields[type]] = text
+  return query
 })
-
-function openSelect() {
-  mySelect.value.toggleMenu()
-}
 
 function normalizeDays(value) {
   const days = Number(value)
@@ -156,7 +133,7 @@ function daysChange() {
 }
 
 function getEmailList(emailId, size) {
-  return expiredEmailList({emailId, size, days: currentDays.value, ...params})
+  return expiredEmailList({emailId, size, ...filters.value})
 }
 
 function selectionChange(rows) {
@@ -164,34 +141,24 @@ function selectionChange(rows) {
 }
 
 function refreshBefore() {
-  searchValue.value = null
+  searchValue.value = ''
+  searchType.value = 'sender'
+  searchParams.value = {type: '', text: ''}
   params.timeSort = 0
   params.type = 'all'
-  params.userEmail = null
-  params.accountEmail = null
-  params.name = null
-  params.subject = null
-  params.searchType = 'name'
 }
 
 function rightSearch(type, value) {
-  params.searchType = type
-  searchValue.value = value
+  const field = type === 'name' ? 'sender' : type
+  if (!Object.hasOwn(searchFields, field)) return
+  searchType.value = field
+  searchValue.value = value || ''
   search()
 }
 
 function search() {
-  params.userEmail = null
-  params.accountEmail = null
-  params.name = null
-  params.subject = null
-
-  if (params.searchType === 'user') params.userEmail = searchValue.value
-  if (params.searchType === 'account') params.accountEmail = searchValue.value
-  if (params.searchType === 'name') params.name = searchValue.value
-  if (params.searchType === 'subject') params.subject = searchValue.value
-
-  expiredEmailScroll.value.refreshList()
+  searchParams.value = {type: searchType.value, text: trimMailSearch(searchValue.value)}
+  expiredEmailScroll.value?.refreshList()
 }
 
 function changeTimeSort() {
@@ -202,50 +169,51 @@ function changeTimeSort() {
 function jumpContent(email) {
   emailStore.contentData.email = email
   emailStore.contentData.delType = 'physics'
-  emailStore.contentData.showDelete = true
+  emailStore.contentData.showDelete = canDelete.value
   emailStore.contentData.showStar = false
   emailStore.contentData.showReply = false
   emailStore.contentData.showUnread = false
   router.push({name: 'content', params: {mailbox: 'expired-email'}})
 }
 
-function deleteSelected() {
-  const selected = expiredEmailScroll.value.getSelectedMails?.() || []
-  const emailIds = selected.map(item => item.emailId)
+async function deleteSelected() {
+  if (!canDelete.value || deleting.value) return
+  const emailIds = expiredEmailScroll.value?.getSelectedMails().map(item => item.emailId) || []
   if (!emailIds.length) return
 
-  ElMessageBox.confirm(t('delEmailsConfirm'), {
-    confirmButtonText: t('confirm'),
-    cancelButtonText: t('cancel'),
-    type: 'warning'
-  }).then(() => {
-    expiredEmailDelete(emailIds).then(() => {
-      ElMessage({
-        message: t('delSuccessMsg'),
-        type: 'success',
-        plain: true
-      })
-      emailStore.deleteIds = emailIds
-      expiredEmailScroll.value.refreshList()
-    })
-  })
+  deleting.value = true
+  try {
+    if (await changeMail('physics', emailIds, expiredEmailDelete, 'delEmailsConfirm')) {
+      expiredEmailScroll.value?.refreshList()
+    }
+  } finally {
+    deleting.value = false
+  }
 }
 
-function deleteCurrentExpired() {
-  ElMessageBox.confirm(t('expiredEmailClearConfirm'), {
-    confirmButtonText: t('confirm'),
-    cancelButtonText: t('cancel'),
-    type: 'warning'
-  }).then(() => {
-    expiredEmailBatchDelete({days: currentDays.value, ...params}).then((data) => {
-      ElMessage({
-        message: t('expiredEmailClearSuccess', {total: data?.total || 0}),
-        type: 'success',
-        plain: true
-      })
-      expiredEmailScroll.value.refreshList()
+async function deleteCurrentExpired() {
+  if (!canDelete.value || deleting.value) return
+  const query = filters.value
+
+  deleting.value = true
+  try {
+    const confirmed = await ElMessageBox.confirm(t('expiredEmailClearConfirm'), {
+      confirmButtonText: t('confirm'),
+      cancelButtonText: t('cancel'),
+      type: 'warning'
+    }).catch(() => false)
+    if (!confirmed) return
+
+    const data = await expiredEmailBatchDelete(query)
+    ElMessage({
+      message: t('expiredEmailClearSuccess', {total: data?.total || 0}),
+      type: 'success',
+      plain: true
     })
-  })
+    expiredEmailScroll.value?.refreshList()
+  } finally {
+    deleting.value = false
+  }
 }
 </script>
 
@@ -256,55 +224,32 @@ function deleteCurrentExpired() {
   overflow: hidden;
 }
 
-.search-input {
-  width: 100%;
-  max-width: 280px;
-  height: 28px;
-
-  .setting-icon {
-    position: relative;
-    top: 3px;
-  }
-}
-
-.select {
-  position: absolute;
-  width: 40px;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.search-type {
+.filter-toolbar,
+.filter-actions {
   display: flex;
-  color: var(--el-text-color-regular);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
-.status-select {
-  width: 102px;
+.filter-toolbar {
+  --el-component-size-small: 28px;
+  padding-block: 4px;
 }
 
+.search-input {
+  width: min(185px, 100%);
+}
+
+.search-type,
+.status-select,
 .days-select {
-  width: 116px;
+  width: 110px;
+  max-width: 100%;
 }
 
 .custom-days {
-  width: 128px;
-}
-
-.icon {
-  cursor: pointer;
-}
-
-:deep(.el-select__wrapper) {
-  padding: 2px 10px;
-  min-height: 28px;
-}
-
-:deep(.el-input-number .el-input__wrapper) {
-  min-height: 28px;
-}
-
-:deep(.delete) {
-  display: none;
+  width: 106px;
 }
 </style>

@@ -2,31 +2,39 @@
   <div class="shared-email-page">
     <div class="header-actions">
       <div class="header-left">
-        <span class="page-title">{{ $t('sharedEmail') }}</span>
-        <el-radio-group v-if="isAdmin" v-model="scope" size="small" @change="loadList">
-          <el-radio-button label="mine">{{ $t('mySharedEmail') }}</el-radio-button>
-          <el-radio-button label="all">{{ $t('allSharedEmail') }}</el-radio-button>
+        <h1 class="page-title">{{ $t('sharedEmail') }}</h1>
+        <el-radio-group v-if="isAdmin" v-model="scope" size="small" :aria-label="$t('sharedEmail')"
+                        :disabled="batchLoading" @change="changeScope">
+          <el-radio-button value="mine">{{ $t('mySharedEmail') }}</el-radio-button>
+          <el-radio-button value="all">{{ $t('allSharedEmail') }}</el-radio-button>
         </el-radio-group>
       </div>
       <div class="header-tools">
-        <span v-if="selectedRows.length" class="selected-count">{{ $t('selectedCount', {total: selectedRows.length}) }}</span>
-        <Icon v-if="selectedRows.length" class="icon" icon="iconoir:copy" width="20" height="20" @click="copySelected"/>
-        <Icon v-if="selectedRows.length" class="icon" icon="mdi:calendar-edit-outline" width="20" height="20" @click="openBatchExpire"/>
-        <Icon v-if="selectedRows.length" class="icon" icon="material-symbols:restart-alt" width="21" height="21" @click="resetSelected"/>
-        <Icon v-if="selectedRows.length" class="icon" icon="material-symbols:link-off" width="21" height="21" @click="cancelSelected"/>
-        <Icon v-if="selectedRows.length" class="icon" icon="uiw:delete" width="16" height="16" @click="deleteSelected"/>
-        <Icon class="icon reload-icon" icon="ion:reload" width="18" height="18" @click="loadList"/>
+        <template v-if="selectedRows.length">
+          <span class="selected-count">{{ $t('selectedCount', {total: selectedRows.length}) }}</span>
+          <MailToolbarButton :label="$t('copy')" icon="iconoir:copy" :disabled="actionsDisabled" @click="copySelected"/>
+          <MailToolbarButton :label="$t('updateShareExpire')" icon="mdi:calendar-edit-outline"
+                             :disabled="actionsDisabled" @click="openBatchExpire"/>
+          <MailToolbarButton :label="$t('resetShareLink')" icon="material-symbols:restart-alt"
+                             :size="21" :disabled="actionsDisabled" @click="resetSelected"/>
+          <MailToolbarButton :label="$t('cancelShareLink')" icon="material-symbols:link-off"
+                             :size="21" :disabled="actionsDisabled" @click="cancelSelected"/>
+          <MailToolbarButton :label="$t('delete')" icon="uiw:delete"
+                             :size="16" :disabled="actionsDisabled" @click="deleteSelected"/>
+        </template>
+        <MailToolbarButton :label="$t('refresh')" icon="ion:reload" :size="18" :disabled="actionsDisabled" @click="loadList"/>
       </div>
     </div>
     <el-table
         :data="list"
+        row-key="shareLinkId"
         height="100%"
         v-loading="loading"
         element-loading-background="transparent"
         @selection-change="handleSelectionChange"
     >
       <el-table-column type="selection" width="46"/>
-      <el-table-column prop="address" :label="$t('emailAccount')" min-width="210"/>
+      <el-table-column show-overflow-tooltip prop="address" :label="$t('emailAccount')" min-width="210"/>
       <el-table-column :label="$t('shareMailCount')" prop="emailCount" width="105"/>
       <el-table-column :label="$t('shareSource')" width="110">
         <template #default="{row}">
@@ -54,32 +62,20 @@
         </template>
       </el-table-column>
     </el-table>
-    <el-dialog v-model="expireDialogShow" :title="$t('updateShareExpire')" width="340">
-      <div class="expire-form">
-        <el-select v-model="expireType">
-          <el-option :label="$t('shareExpireForever')" value="forever"/>
-          <el-option :label="$t('shareExpireOneHour')" value="hour"/>
-          <el-option :label="$t('shareExpireOneDay')" value="day"/>
-          <el-option :label="$t('shareExpireSevenDays')" value="week"/>
-          <el-option :label="$t('shareExpireThirtyDays')" value="month"/>
-          <el-option :label="$t('shareExpireCustom')" value="custom"/>
-        </el-select>
-        <el-date-picker
-            v-if="expireType === 'custom'"
-            v-model="customExpireTime"
-            type="datetime"
-            :placeholder="$t('shareExpireCustom')"
-            :teleported="false"
-        />
-        <el-button type="primary" :loading="batchLoading" @click="updateSelectedExpire">{{ $t('save') }}</el-button>
-      </div>
+    <el-dialog v-model="expireDialogShow" :title="$t('updateShareExpire')" width="min(340px, calc(100% - 32px))">
+      <ExpiryFields v-model:expire-type="expireType" v-model:custom-expire-time="customExpireTime"/>
+      <template #footer>
+        <el-button :disabled="batchLoading" @click="expireDialogShow = false">{{ $t('cancel') }}</el-button>
+        <el-button type="primary" :disabled="batchLoading" :loading="batchLoading" @click="updateSelectedExpire">{{ $t('save') }}</el-button>
+      </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup>
-import {computed, defineOptions, ref} from "vue";
-import {Icon} from "@iconify/vue";
+import {computed, ref} from "vue";
+import MailToolbarButton from "@/components/mail-toolbar-button/index.vue";
+import ExpiryFields, {hasRequiredShareExpireTime, shareExpireTime} from "@/components/email-share-dialog/expiry-fields.vue";
 import {useI18n} from "vue-i18n";
 import {useUserStore} from "@/store/user.js";
 import {
@@ -95,7 +91,6 @@ import {
   emailShareUpdate
 } from "@/request/email-share.js";
 import {formatDetailDate} from "@/utils/day.js";
-import dayjs from "dayjs";
 
 defineOptions({
   name: 'shared-email'
@@ -113,17 +108,25 @@ const expireType = ref('forever')
 const customExpireTime = ref(null)
 
 const isAdmin = computed(() => userStore.user?.permKeys?.includes('*'))
+const actionsDisabled = computed(() => loading.value || batchLoading.value)
+let listRequestId = 0
 
 loadList()
 
+function changeScope() {
+  list.value = []
+  loadList()
+}
+
 function loadList() {
+  const id = ++listRequestId
   loading.value = true
   selectedRows.value = []
   const request = scope.value === 'all' ? adminEmailShareList : emailShareList
   request().then(data => {
-    list.value = data || []
+    if (id === listRequestId) list.value = data || []
   }).finally(() => {
-    loading.value = false
+    if (id === listRequestId) loading.value = false
   })
 }
 
@@ -158,27 +161,6 @@ function openBatchExpire() {
   expireDialogShow.value = true
 }
 
-function buildExpireTime() {
-  if (expireType.value === 'forever') return null
-  if (expireType.value === 'hour') return dayjs().add(1, 'hour').toISOString()
-  if (expireType.value === 'day') return dayjs().add(1, 'day').toISOString()
-  if (expireType.value === 'week') return dayjs().add(7, 'day').toISOString()
-  if (expireType.value === 'month') return dayjs().add(30, 'day').toISOString()
-  return customExpireTime.value ? dayjs(customExpireTime.value).toISOString() : null
-}
-
-function ensureCustomTime() {
-  if (expireType.value === 'custom' && !customExpireTime.value) {
-    ElMessage({
-      message: t('shareExpireRequired'),
-      type: 'warning',
-      plain: true
-    })
-    return false
-  }
-  return true
-}
-
 function buildShareUrl(token) {
   return `${window.location.origin}/share/${token}`
 }
@@ -190,17 +172,18 @@ function cacheUrl(shareLinkId, token) {
 }
 
 async function updateSelectedExpire() {
-  if (!ensureCustomTime()) return
+  if (actionsDisabled.value) return
+  if (!hasRequiredShareExpireTime(expireType.value, customExpireTime.value)) {
+    ElMessage({message: t('shareExpireRequired'), type: 'warning', plain: true})
+    return
+  }
   batchLoading.value = true
   const request = scope.value === 'all' ? adminEmailShareUpdate : emailShareUpdate
   try {
-    await Promise.all(selectedRows.value.map(row => request(row.shareLinkId, buildExpireTime())))
+    const expireTime = shareExpireTime(expireType.value, customExpireTime.value)
+    await Promise.all(selectedRows.value.map(row => request(row.shareLinkId, expireTime)))
     expireDialogShow.value = false
-    ElMessage({
-      message: t('saveSuccessMsg'),
-      type: 'success',
-      plain: true
-    })
+    ElMessage({message: t('saveSuccessMsg'), type: 'success', plain: true})
     loadList()
   } finally {
     batchLoading.value = false
@@ -208,6 +191,7 @@ async function updateSelectedExpire() {
 }
 
 async function resetSelected() {
+  if (actionsDisabled.value) return
   const request = scope.value === 'all' ? adminEmailShareReset : emailShareReset
   batchLoading.value = true
   try {
@@ -224,42 +208,48 @@ async function resetSelected() {
   }
 }
 
-function cancelSelected() {
+async function cancelSelected() {
+  if (actionsDisabled.value || !selectedRows.value.length) return
+  const rows = [...selectedRows.value]
+  batchLoading.value = true
   const request = scope.value === 'all' ? adminEmailShareCancel : emailShareCancel
-  Promise.all(selectedRows.value.map(row => request(row.accountId, row.shareLinkId))).then(() => {
-    ElMessage({
-      message: t('shareLinkCancelled'),
-      type: 'success',
-      plain: true
-    })
+  try {
+    await Promise.all(rows.map(row => request(row.accountId, row.shareLinkId)))
+    ElMessage({message: t('shareLinkCancelled'), type: 'success', plain: true})
     loadList()
-  })
+  } finally {
+    batchLoading.value = false
+  }
 }
 
-function deleteSelected() {
-  ElMessageBox.confirm(t('delShareConfirm'), {
-    confirmButtonText: t('confirm'),
-    cancelButtonText: t('cancel'),
-    type: 'warning'
-  }).then(() => {
+async function deleteSelected() {
+  if (actionsDisabled.value || !selectedRows.value.length) return
+
+  batchLoading.value = true
+  try {
+    const confirmed = await ElMessageBox.confirm(t('delShareConfirm'), {
+      confirmButtonText: t('confirm'),
+      cancelButtonText: t('cancel'),
+      type: 'warning'
+    }).catch(() => false)
+    if (!confirmed) return
+
     const rows = [...selectedRows.value]
     const request = scope.value === 'all' ? adminEmailShareDelete : emailShareDelete
-    Promise.all(rows.map(row => request(row.shareLinkId))).then(() => {
-      rows.forEach(row => localStorage.removeItem(`email-share-url-${row.shareLinkId}`))
-      ElMessage({
-        message: t('shareLinkDeleted'),
-        type: 'success',
-        plain: true
-      })
-      loadList()
-    })
-  })
+    await Promise.all(rows.map(row => request(row.shareLinkId)))
+    rows.forEach(row => localStorage.removeItem(`email-share-url-${row.shareLinkId}`))
+    ElMessage({message: t('shareLinkDeleted'), type: 'success', plain: true})
+    loadList()
+  } finally {
+    batchLoading.value = false
+  }
 }
 </script>
 
 <style scoped lang="scss">
 .shared-email-page {
   height: 100%;
+  min-height: 0;
   display: grid;
   grid-template-rows: auto 1fr;
   overflow: hidden;
@@ -268,47 +258,62 @@ function deleteSelected() {
 .header-actions {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 15px;
   align-items: center;
-  gap: 12px;
   padding: 8px 15px;
   box-shadow: var(--header-actions-border);
 }
 
-.header-left {
+.header-left,
+.header-tools {
   display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
   flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+}
+
+.header-left {
+  gap: 10px 12px;
 }
 
 .page-title {
+  flex: none;
+  margin: 0;
+  color: inherit;
+  font-size: inherit;
   font-weight: 700;
+  line-height: 1.5;
   white-space: nowrap;
 }
 
-.icon {
-  cursor: pointer;
-}
-
 .header-tools {
-  display: flex;
-  align-items: center;
   justify-content: flex-end;
-  gap: 14px;
-  min-height: 28px;
-  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .selected-count {
+  margin-right: 4px;
   color: var(--el-text-color-secondary);
   font-size: 12px;
   white-space: nowrap;
 }
 
-.expire-form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+.el-table {
+  width: 100%;
+  min-height: 0;
+}
+
+@media (max-width: 700px) {
+  .header-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .header-tools {
+    justify-content: flex-start;
+  }
+
+  .el-table {
+    min-width: 0;
+  }
 }
 </style>

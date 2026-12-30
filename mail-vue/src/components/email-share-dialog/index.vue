@@ -2,7 +2,7 @@
   <el-dialog
       v-model="visible"
       :title="$t('shareEmailLink')"
-      width="520"
+      width="min(520px, calc(100% - 32px))"
       @closed="resetDialog"
   >
     <div class="share-dialog">
@@ -11,48 +11,33 @@
           v-if="status.enabled && !shareUrl && !batchMode"
           :closable="false"
           type="info"
+          show-icon
           :title="$t('shareLinkOnlyShownAfterGenerate')"
       />
       <el-alert
           v-if="status.expired"
           :closable="false"
           type="warning"
+          show-icon
           :title="$t('shareLinkExpired')"
       />
-      <div class="form-row">
-        <span>{{ $t('shareExpireTime') }}</span>
-        <el-select v-model="expireType" class="expire-select" @change="handleExpireTypeChange">
-          <el-option :label="$t('shareExpireForever')" value="forever"/>
-          <el-option :label="$t('shareExpireOneHour')" value="hour"/>
-          <el-option :label="$t('shareExpireOneDay')" value="day"/>
-          <el-option :label="$t('shareExpireSevenDays')" value="week"/>
-          <el-option :label="$t('shareExpireThirtyDays')" value="month"/>
-          <el-option :label="$t('shareExpireCustom')" value="custom"/>
-        </el-select>
-      </div>
-      <el-date-picker
-          v-if="expireType === 'custom'"
-          v-model="customExpireTime"
-          type="datetime"
-          class="custom-time"
-          :placeholder="$t('shareExpireCustom')"
-      />
+      <ExpiryFields v-model:expire-type="expireType" v-model:custom-expire-time="customExpireTime"/>
       <div class="status-line" v-if="!batchMode">
-        <span>{{ $t('status') }}:</span>
+        <span class="status-label">{{ $t('status') }}</span>
         <el-tag v-if="status.enabled" type="success">{{ $t('shareEnabled') }}</el-tag>
         <el-tag v-else type="info">{{ $t('shareDisabled') }}</el-tag>
         <el-tag v-if="status.openCount" type="primary">{{ $t('shareOpenCount') }} {{ status.openCount }}</el-tag>
       </div>
       <div class="status-line" v-if="status.enabled && status.expireTime">
-        <span>{{ $t('validUntil') }}:</span>
+        <span class="status-label">{{ $t('validUntil') }}</span>
         <span>{{ formatExpire(status.expireTime) }}</span>
       </div>
-      <el-input v-if="shareUrl" v-model="shareUrl" readonly>
+      <el-input v-if="shareUrl" v-model="shareUrl" readonly :aria-label="$t('shareEmailLink')">
         <template #append>
           <el-button @click="copyText(shareUrl)">{{ $t('copy') }}</el-button>
         </template>
       </el-input>
-      <div class="batch-result" v-if="batchResults.length">
+      <div class="batch-result" v-if="batchResults.length" :aria-label="$t('batchShare')" role="status">
         <div class="batch-item" v-for="item in batchResults" :key="item.address">
           <div>
             <span class="batch-address">{{ item.address }}</span>
@@ -64,9 +49,20 @@
           <span v-else class="batch-message">{{ item.message }}</span>
         </div>
       </div>
+    </div>
+    <template #footer>
       <div class="actions">
         <el-button
+            v-if="status.enabled && !batchMode"
+            :disabled="saving || updating"
+            :loading="cancelling"
+            @click="cancelShare"
+        >
+          {{ $t('cancelShareLink') }}
+        </el-button>
+        <el-button
             v-if="canUpdateDate"
+            :disabled="saving || cancelling"
             :loading="updating"
             @click="updateShareDate"
         >
@@ -74,20 +70,14 @@
         </el-button>
         <el-button
             type="primary"
+            :disabled="updating || cancelling"
             :loading="saving"
             @click="saveShare"
         >
           {{ primaryText }}
         </el-button>
-        <el-button
-            v-if="status.enabled && !batchMode"
-            :loading="cancelling"
-            @click="cancelShare"
-        >
-          {{ $t('cancelShareLink') }}
-        </el-button>
       </div>
-    </div>
+    </template>
   </el-dialog>
 </template>
 
@@ -111,6 +101,7 @@ import {
   emailShareUpdate
 } from "@/request/email-share.js";
 import {formatDetailDate} from "@/utils/day.js";
+import ExpiryFields, {hasRequiredShareExpireTime, shareExpireTime} from "@/components/email-share-dialog/expiry-fields.vue";
 
 const props = defineProps({
   modelValue: Boolean,
@@ -216,23 +207,8 @@ function initExpireFromStatus() {
   }
 }
 
-function handleExpireTypeChange() {
-  if (expireType.value !== 'custom') {
-    customExpireTime.value = null
-  }
-}
-
-function buildExpireTime() {
-  if (expireType.value === 'forever') return null
-  if (expireType.value === 'hour') return dayjs().add(1, 'hour').toISOString()
-  if (expireType.value === 'day') return dayjs().add(1, 'day').toISOString()
-  if (expireType.value === 'week') return dayjs().add(7, 'day').toISOString()
-  if (expireType.value === 'month') return dayjs().add(30, 'day').toISOString()
-  return customExpireTime.value ? dayjs(customExpireTime.value).toISOString() : null
-}
-
 function ensureCustomTime() {
-  if (expireType.value === 'custom' && !customExpireTime.value) {
+  if (!hasRequiredShareExpireTime(expireType.value, customExpireTime.value)) {
     ElMessage({
       message: t('shareExpireRequired'),
       type: 'warning',
@@ -244,7 +220,7 @@ function ensureCustomTime() {
 }
 
 function saveShare() {
-  if (!ensureCustomTime()) return
+  if (saving.value || !ensureCustomTime()) return
   if (batchMode.value) {
     batchShare()
     return
@@ -256,7 +232,7 @@ function saveShare() {
 
   saving.value = true
   const request = props.admin ? adminEmailShareSave : emailShareSave
-  request(props.account?.accountId, buildExpireTime(), props.address).then(data => {
+  request(props.account?.accountId, shareExpireTime(expireType.value, customExpireTime.value), props.address).then(data => {
     handleGenerated(data)
   }).finally(() => {
     saving.value = false
@@ -264,9 +240,10 @@ function saveShare() {
 }
 
 function resetShare() {
+  if (saving.value) return
   saving.value = true
   const request = props.admin ? adminEmailShareReset : emailShareReset
-  request(status.shareLinkId, buildExpireTime()).then(data => {
+  request(status.shareLinkId, shareExpireTime(expireType.value, customExpireTime.value)).then(data => {
     handleGenerated(data)
   }).finally(() => {
     saving.value = false
@@ -274,8 +251,9 @@ function resetShare() {
 }
 
 function batchShare() {
+  if (saving.value) return
   saving.value = true
-  adminEmailShareBatchSave(props.batchAddresses, buildExpireTime()).then(list => {
+  adminEmailShareBatchSave(props.batchAddresses, shareExpireTime(expireType.value, customExpireTime.value)).then(list => {
     batchResults.value = list.map(item => {
       const url = item.ok && item.token ? buildShareUrl(item.token) : ''
       if (item.shareLinkId && url) {
@@ -290,10 +268,10 @@ function batchShare() {
 }
 
 function updateShareDate() {
-  if (!ensureCustomTime()) return
+  if (updating.value || !ensureCustomTime()) return
   updating.value = true
   const request = props.admin ? adminEmailShareUpdate : emailShareUpdate
-  request(status.shareLinkId, buildExpireTime()).then(data => {
+  request(status.shareLinkId, shareExpireTime(expireType.value, customExpireTime.value)).then(data => {
     applyStatus(data)
     emit('changed')
     ElMessage({
@@ -319,6 +297,7 @@ function handleGenerated(data) {
 }
 
 function cancelShare() {
+  if (cancelling.value) return
   cancelling.value = true
   const request = props.admin ? adminEmailShareCancel : emailShareCancel
   request(status.accountId, status.shareLinkId).then(() => {
@@ -382,33 +361,24 @@ function resetDialog() {
 
 <style scoped lang="scss">
 .share-dialog {
-  display: flex;
-  flex-direction: column;
+  display: grid;
   gap: 14px;
 }
 
 .share-account {
+  overflow-wrap: anywhere;
   font-weight: 600;
-  word-break: break-all;
 }
 
-.form-row,
 .status-line {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  align-items: center;
+  gap: 8px;
 }
 
-.form-row > span,
-.status-line > span:first-child {
+.status-label {
   color: var(--el-text-color-regular);
-  flex: 0 0 auto;
-}
-
-.expire-select,
-.custom-time {
-  width: 100%;
 }
 
 .batch-result {
@@ -420,17 +390,17 @@ function resetDialog() {
 
 .batch-item {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   padding: 8px;
   border: 1px solid var(--el-border-color);
-  border-radius: 6px;
+  border-radius: var(--el-border-radius-base);
 }
 
 .batch-address {
   margin-right: 8px;
-  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 
 .batch-message {
@@ -442,6 +412,17 @@ function resetDialog() {
   display: flex;
   justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
+}
+
+.actions :deep(.el-button) {
+  margin: 0;
+}
+
+@media (max-width: 480px) {
+  .actions :deep(.el-button) {
+    flex: 1 1 auto;
+    min-width: min(104px, 100%);
+  }
 }
 </style>

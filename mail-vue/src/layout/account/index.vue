@@ -34,7 +34,7 @@
                 <template #dropdown>
                   <el-dropdown-menu>
                     <el-dropdown-item @click="openShare(item)">{{ $t('shareEmailLink') }}</el-dropdown-item>
-                    <el-dropdown-item v-if="hasPerm('email:send')" @click="openSetName(item)">{{ $t('rename') }}</el-dropdown-item>
+                    <el-dropdown-item @click="openSetName(item)">{{ $t('changeSender') }}</el-dropdown-item>
                     <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId" @click="setAsTop(item, index)">{{ $t('pin') }}</el-dropdown-item>
                     <el-dropdown-item v-if="item.accountId !== userStore.user.account.accountId && hasPerm('account:delete')"
                                       @click="remove(item)">{{ $t('delete') }}
@@ -126,9 +126,9 @@
         <span style="font-size: 12px;color: #F56C6C" v-if="botJsError">{{ $t('verifyModuleFailed', {action: $t('add')}) }}</span>
       </div>
     </el-dialog>
-    <el-dialog v-model="setNameShow" :title="$t('changeUserName')">
+    <el-dialog v-model="setNameShow" :title="$t('changeSender')">
       <div class="container">
-        <el-input v-model="accountName" type="text" :placeholder="$t('username')" autocomplete="off" @keyup.enter="setName">
+        <el-input v-model="accountName" type="text" :placeholder="$t('sender')" autocomplete="off" @keyup.enter="setName">
         </el-input>
         <el-button class="btn" type="primary" @click="setName" :loading="setNameLoading"
         >{{ $t('save') }}
@@ -210,10 +210,6 @@ if (hasPerm('account:query')) {
   refreshShareStatus()
 }
 
-watch(() => accountStore.changeUserAccountName, () => {
-  accounts[0].name = accountStore.changeUserAccountName
-})
-
 watch(() => settingStore.domainList, (list) => {
   if (!addForm.suffix && list.length > 0) {
     addForm.suffix = list[0]
@@ -285,7 +281,7 @@ function setName() {
 
   if (!name) {
     ElMessage({
-      message: t('emptyUserNameMsg'),
+      message: t('emptySenderNameMsg'),
       type: 'error',
       plain: true,
     })
@@ -333,7 +329,7 @@ function setAllReceive(account) {
 
 
 const allMailboxAccount = computed(() => ({
-  accountId: -1,
+  accountId: 0,
   email: allMailboxTitle.value,
   name: allMailboxTitle.value,
   allReceive: AccountAllReceiveEnum.ENABLED,
@@ -347,7 +343,7 @@ function itemBg(accountItem) {
   return [
     accountStore.currentAccountId === accountItem.accountId
     && Number(accountStore.currentAccount?.allReceive || 0) === Number(accountItem.allReceive || 0) ? 'item-choose' : '',
-    !accountItem.isAllMailbox && shareStatusMap.value[accountItem.accountId] ? 'item-shared' : ''
+    !accountItem.isAllMailbox && isShared(accountItem) ? 'item-shared' : ''
   ]
 }
 
@@ -613,6 +609,10 @@ path[fill="#ffdda1"] {
       margin-left: 10px;
     }
 
+    .add + .refresh {
+      margin-left: 11px;
+    }
+
     .add {
       margin-left: 2px;
     }
@@ -704,12 +704,11 @@ path[fill="#ffdda1"] {
   }
 
   .item-shared {
-    border-color: #47c58a;
-    box-shadow: 0 0 0 1px rgba(71, 197, 138, 0.28);
+    border-color: var(--el-color-success-light-5);
   }
 
   .shared-icon {
-    color: #1f9d66;
+    color: var(--el-color-success);
     flex: 0 0 auto;
   }
 }

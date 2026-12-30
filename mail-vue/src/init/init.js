@@ -1,6 +1,7 @@
 import {useUserStore} from "@/store/user.js";
 import {useSettingStore} from "@/store/setting.js";
 import {useAccountStore} from "@/store/account.js";
+import {useEmailStore} from '@/store/email.js'
 import {loginUserInfo} from "@/request/my.js";
 import {permsToRouter} from "@/perm/perm.js";
 import router from "@/router";
@@ -12,8 +13,6 @@ export async function init() {
     document.title = '\u200B'
 
     const settingStore = useSettingStore();
-    const userStore = useUserStore();
-    const accountStore = useAccountStore();
 
     const token = localStorage.getItem('token');
     if (!settingStore.lang) {
@@ -24,48 +23,46 @@ export async function init() {
 
     i18n.global.locale.value = settingStore.lang
 
-    let setting = null;
+    const [setting] = await Promise.all([
+        loadWebsiteConfig(),
+        token ? initUser().catch(error => console.error(error)) : null
+    ])
+    applyWebsiteConfig(setting)
+}
 
-    if (token) {
-        const userPromise = loginUserInfo().catch(e => {
-            console.error(e);
-            return null;
-        });
-
-        const [s, user] = await Promise.all([loadWebsiteConfig(), userPromise]);
-        setting = s;
-        settingStore.settings = setting;
-        setDebugEnabled(Number(setting.debug) === 1);
-        settingStore.domainList = setting.domainList;
-        document.title = setting.title;
-
-        if (user) {
-            accountStore.currentAccountId = user.account.accountId;
-            accountStore.currentAccount = user.account;
-            userStore.user = user;
-
-            const routers = permsToRouter(user.permKeys);
-            routers.forEach(routerData => {
-                router.addRoute('layout', routerData);
-            });
-        }
-
-    } else {
-        setting = await loadWebsiteConfig();
-        settingStore.settings = setting;
-        setDebugEnabled(Number(setting.debug) === 1);
-        settingStore.domainList = setting.domainList;
-        document.title = setting.title;
+export async function initUser() {
+    const emailStore = useEmailStore()
+    const accountStore = useAccountStore()
+    emailStore.folders = []
+    emailStore.foldersLoaded = false
+    const [user] = await Promise.all([
+        loginUserInfo(),
+        emailStore.loadFolders().catch(error => console.error(error))
+    ])
+    accountStore.currentAccountId = user.account.accountId
+    accountStore.currentAccount = user.account
+    useUserStore().user = user
+    for (const route of permsToRouter(user.permKeys)) {
+        router.addRoute('layout', route)
     }
+}
+
+export function applyWebsiteConfig(config) {
+    const setting = normalizeWebsiteConfig(config)
+    const settingStore = useSettingStore()
+    settingStore.settings = setting
+    settingStore.domainList = setting.domainList
+    document.title = setting.title
+    setDebugEnabled(setting.debug === 1)
+    return setting
 }
 
 async function loadWebsiteConfig() {
     try {
-        const setting = await websiteConfig();
-        return normalizeWebsiteConfig(setting);
+        return await websiteConfig();
     } catch (error) {
         console.error('websiteConfig failed', error);
-        return normalizeWebsiteConfig({});
+        return {};
     }
 }
 

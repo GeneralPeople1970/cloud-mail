@@ -161,21 +161,16 @@ import {register} from "@/request/login.js";
 import {websiteConfig} from "@/request/setting.js";
 import {isEmail} from "@/utils/verify-utils.js";
 import {useSettingStore} from "@/store/setting.js";
-import {useAccountStore} from "@/store/account.js";
-import {useUserStore} from "@/store/user.js";
 import {useUiStore} from "@/store/ui.js";
 import {Icon} from "@iconify/vue";
 import {cvtR2Url} from "@/utils/convert.js";
-import {loginUserInfo} from "@/request/my.js";
-import {permsToRouter} from "@/perm/perm.js";
+import {applyWebsiteConfig, initUser} from '@/init/init.js'
 import {useI18n} from "vue-i18n";
 import {oauthBindUser, oauthLinuxDoLogin, oauthGithubLogin, oauthGoogleLogin} from "@/request/ouath.js";
 import {reloadTurnstileScript} from "@/utils/turnstile-script.js";
 import loading from "@/components/loading/index.vue";
 
 const {t} = useI18n();
-const accountStore = useAccountStore();
-const userStore = useUserStore();
 const uiStore = useUiStore();
 const settingStore = useSettingStore();
 const route = useRoute();
@@ -516,14 +511,7 @@ const submit = () => {
 async function saveToken(token) {
   localStorage.setItem('token', token)
   await refreshWebsiteConfig()
-  const user = await loginUserInfo();
-  accountStore.currentAccountId = user.account.accountId;
-  accountStore.currentAccount = user.account;
-  userStore.user = user;
-  const routers = permsToRouter(user.permKeys);
-  routers.forEach(routerData => {
-    router.addRoute('layout', routerData);
-  });
+  await initUser()
   await router.replace({name: 'layout'})
   uiStore.showNotice()
   oauthLoading.value = false;
@@ -531,16 +519,14 @@ async function saveToken(token) {
 }
 
 function refreshWebsiteConfig() {
-  return websiteConfig().then(setting => {
-    settingStore.settings = setting
-    settingStore.domainList = setting.domainList
+  return websiteConfig().then(config => {
+    const setting = applyWebsiteConfig(config)
     const visibleDomains = Array.isArray(setting.loginRegisterDomainList) && setting.loginRegisterDomainList.length > 0
         ? setting.loginRegisterDomainList
         : setting.domainList
     if ((!suffix.value || !visibleDomains.includes(suffix.value)) && visibleDomains.length > 0) {
       suffix.value = visibleDomains[0]
     }
-    document.title = setting.title
   }).catch(e => {
     console.error(e)
   })

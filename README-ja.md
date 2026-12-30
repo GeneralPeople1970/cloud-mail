@@ -35,24 +35,6 @@
 |-----------------------------|-----------------------------|
 | ![](/doc/demo/en/demo2.jpg) | ![](/doc/demo/en/demo3.jpg) |
 
-## おすすめのプロジェクト
-
-<table>
-  <tr>
-    <td valign="middle">
-      <a href="https://github.com/pixtalelab/pixtale">
-        <img width="30" src="https://img.022335.xyz/logo.png" alt="Pixtale" align="middle">
-      </a>
-    </td>
-    <td valign="middle">
-      <a href="https://github.com/pixtalelab/pixtale">Pixtale</a>
-    </td>
-    <td valign="middle">
-      セルフホスト型のクラウドストレージ写真アルバムアプリ
-    </td>
-  </tr>
-</table>
-
 ## 機能
 
 - **💰 低コスト**: サーバー不要で、Cloudflare Workers にデプロイしてコストを抑えられます。
@@ -65,9 +47,9 @@
 
 - **📦 添付ファイル対応**: 添付ファイルを送受信でき、R2 オブジェクトストレージで保存・ダウンロードします。
 
-- **🔔 メールプッシュ**: 受信したメールを Telegram ボットやほかのメールプロバイダーに転送できます。
+- **📁 フォルダーとゴミ箱**: メールを個人フォルダーに移動し、ゴミ箱から復元したり、設定した保存期間の後に自動削除できます。
 
-- **📡 オープン API**: API によるユーザーの一括作成と、複数条件でのメール検索に対応しています
+- **🔔 メールプッシュ**: 受信したメールを Telegram ボットやほかのメールプロバイダーに転送できます。
 
 - **🔢 認証コードの認識**: Workers AI で認証コードを自動検出します
 
@@ -148,7 +130,3 @@ cloud-mail
 ## ライセンス
 
 このプロジェクトは [MIT](LICENSE) ライセンスの下で公開されています。
-
-## コミュニティ
-
-[Telegram](https://t.me/cloud_mail_tg)

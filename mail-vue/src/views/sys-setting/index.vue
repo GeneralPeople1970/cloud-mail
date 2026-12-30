@@ -264,16 +264,16 @@
                   </el-button>
                 </div>
               </div>
-              <div class="setting-item">
+              <div v-for="rule in cleanupRules" :key="rule.key" class="setting-item">
                 <div>
-                  <span>{{ $t('autoClean') }}</span>
-                  <el-tooltip effect="dark" :content="$t('autoCleanDesc')">
+                  <span>{{ $t(rule.key) }}</span>
+                  <el-tooltip effect="dark" :content="$t(rule.key + 'Desc')">
                     <Icon class="warning" icon="fe:warning" width="18" height="18"/>
                   </el-tooltip>
                 </div>
                 <div class="forward">
-                  <span>{{ setting.autoCleanDays > 0 ? $t('autoCleanRetain', { days: setting.autoCleanDays }) : $t('disabled') }}</span>
-                  <el-button class="opt-button" style="margin-top: 0" @click="openAutoClean" size="small"
+                  <span>{{ setting[rule.field] > 0 ? $t('autoCleanRetain', { days: setting[rule.field] }) : $t('disabled') }}</span>
+                  <el-button class="opt-button" style="margin-top: 0" @click="openAutoClean(rule)" :aria-label="$t(rule.key)" size="small"
                              type="primary">
                     <Icon icon="fluent:settings-48-regular" width="16" height="16"/>
                   </el-button>
@@ -1082,12 +1082,12 @@ Authorization: &lt;secret&gt;</pre>
         </el-form>
         <el-button type="primary" style="width: 100%;" :loading="settingLoading" @click="saveBlackList">{{ $t('save') }}</el-button>
       </el-dialog>
-      <el-dialog v-model="autoCleanShow" :title="t('autoClean')" class="forward-dialog" @closed="resetAutoClean">
+      <el-dialog v-model="autoCleanShow" :title="t(cleanupRule.key)" class="forward-dialog">
         <el-form>
           <el-form-item :label="t('autoCleanDays')" label-position="top">
-            <el-input-number v-model="autoCleanDays" :min="0" :max="3650" style="width: 100%"/>
+            <el-input-number v-model="autoCleanDays" :min="0" :max="3650" :precision="0" style="width: 100%"/>
           </el-form-item>
-          <el-form-item :label="t('autoCleanExclude')" label-position="top">
+          <el-form-item v-if="cleanupRule.key === 'autoClean'" :label="t('autoCleanExclude')" label-position="top">
             <el-input-tag
                 tag-type="warning"
                 :placeholder="$t('autoCleanExcludeDesc')"
@@ -1096,7 +1096,7 @@ Authorization: &lt;secret&gt;</pre>
             />
           </el-form-item>
         </el-form>
-        <el-button type="primary" style="width: 100%;" :loading="settingLoading" @click="saveAutoClean">{{ $t('save') }}</el-button>
+        <el-button type="primary" style="width: 100%;" :disabled="autoCleanDays == null" :loading="settingLoading" @click="saveAutoClean">{{ $t('save') }}</el-button>
       </el-dialog>
       <el-dialog v-model="aiCodeFilterShow" class="forward-dialog" @closed="resetAiCodeFilter">
         <template #header>
@@ -1139,7 +1139,7 @@ defineOptions({
   name: 'sys-setting'
 })
 
-const currentVersion = 'v3.6.0'
+const currentVersion = 'v3.7.0'
 const hasUpdate = ref(false)
 const {t, locale} = useI18n();
 const firstLoading = ref(true)
@@ -1152,6 +1152,11 @@ const editTitleShow = ref(false)
 const resendTokenFormShow = ref(false)
 const blackFormShow = ref(false)
 const autoCleanShow = ref(false)
+const cleanupRules = [
+  {key: 'trashClean', field: 'trashCleanDays'},
+  {key: 'autoClean', field: 'autoCleanDays'}
+]
+const cleanupRule = ref(cleanupRules[0])
 const aiCodeFilterShow = ref(false)
 const turnstileShow = ref(false)
 const tgSettingShow = ref(false)
@@ -1261,6 +1266,7 @@ const defaultSidebarMenus = [
   'star',
   'random-email',
   'shared-email',
+  'trash',
   'setting',
   'analysis',
   'user',
@@ -1280,6 +1286,7 @@ const sidebarMenuOptions = computed(() => [
   {key: 'star', label: t('starred')},
   {key: 'random-email', label: t('randomEmail')},
   {key: 'shared-email', label: t('sharedEmail')},
+  {key: 'trash', label: t('trash')},
   {key: 'setting', label: t('settings')},
   {key: 'analysis', label: t('analytics')},
   {key: 'user', label: t('allUsers')},
@@ -1622,8 +1629,9 @@ function openEmailPrefix() {
   emailPrefixShow.value = true
 }
 
-function openAutoClean() {
-  autoCleanDays.value = setting.value.autoCleanDays ?? 0
+function openAutoClean(rule) {
+  cleanupRule.value = rule
+  autoCleanDays.value = setting.value[rule.field]
   autoCleanExclude.value = setting.value.autoCleanExclude
       ? setting.value.autoCleanExclude.split(',').filter(Boolean)
       : []
@@ -1796,13 +1804,6 @@ function resetBlackList() {
   blackListForm.value.blackSubject = setting.value.blackSubject ? setting.value.blackSubject.split(',') : []
 }
 
-function resetAutoClean() {
-  autoCleanDays.value = setting.value.autoCleanDays ?? 0
-  autoCleanExclude.value = setting.value.autoCleanExclude
-      ? setting.value.autoCleanExclude.split(',').filter(Boolean)
-      : []
-}
-
 function resetAiCodeFilter() {
   aiCodeFilter.value = setting.value.aiCodeFilter ? setting.value.aiCodeFilter.split(',') : []
 }
@@ -1827,10 +1828,9 @@ function saveEmailPrefix() {
 }
 
 function saveAutoClean() {
-  editSetting({
-    autoCleanDays: autoCleanDays.value,
-    autoCleanExclude: autoCleanExclude.value.join(',')
-  }, true)
+  const form = {[cleanupRule.value.field]: autoCleanDays.value}
+  if (cleanupRule.value.key === 'autoClean') form.autoCleanExclude = autoCleanExclude.value.join(',')
+  editSetting(form)
 }
 
 function saveAiCodeFilter() {

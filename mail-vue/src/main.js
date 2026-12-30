@@ -1,4 +1,6 @@
-import {createApp} from 'vue';
+import {useAccountStore} from '@/store/account.js'
+import {useEmailStore} from '@/store/email.js'
+import {createApp, watch} from 'vue';
 import App from './App.vue';
 import router from './router';
 import './style.css';
@@ -17,6 +19,7 @@ await init().catch(error => {
     recordDebugError('init.error', {error});
     console.error(error);
 })
+watch(() => useAccountStore().currentAccountId, () => useEmailStore().clearDetails(), {flush: 'sync'})
 app.use(router).use(i18n).directive('perm',perm)
 app.config.devtools = true;
 

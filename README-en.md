@@ -30,9 +30,9 @@ This fork adds random email generation, public email sharing, expired email clea
 
 - **📦 Attachment Support**: Send and receive attachments, stored and downloaded via R2 object storage.
 
-- **🔔 Email Push**: Forward received emails to Telegram bots or other email providers.
+- **📁 Folders and Trash**: Organize messages into personal folders, restore deleted messages, permanently delete them, and automatically clear trash after a configurable retention period.
 
-- **📡 Open API**: Supports batch user creation via API and multi-condition email queries
+- **🔔 Email Push**: Forward received emails to Telegram bots or other email providers.
 
 - **🔢 Verification Code Recognition**: Auto-detect codes via Workers AI
 
@@ -60,7 +60,7 @@ This fork adds random email generation, public email sharing, expired email clea
 
 - **🩺 Debug Diagnostics**: Check deployment config, current user state, random email, share APIs, cache, and frontend resources to diagnose blank-screen and deployment issues.
 
-- **🔒 Deployment Binding Protection**: Workers Builds injects existing D1/KV bindings from build variables and stops deployment when configuration is missing. Preserve this behavior when merging upstream; see the [deployment and merge guide](docs/WORKERS_BUILDS.md).
+- **🔒 Deployment Binding Protection**: Workers Builds injects existing D1/KV bindings from build variables and stops deployment when configuration is missing. See the [deployment guide](docs/WORKERS_BUILDS.md) for setup.
 
 ## Tech Stack
 
@@ -131,7 +131,3 @@ cloud-mail
 ## License
 
 This project is licensed under the [MIT](LICENSE) license.
-
-## Communication
-
-[Telegram](https://t.me/cloud_mail_tg)

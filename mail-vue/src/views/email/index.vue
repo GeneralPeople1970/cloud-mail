@@ -8,7 +8,7 @@
                :star-cancel="starCancel"
                :email-read="emailRead"
                :show-unread="true"
-               :highlight-text="emailStore.searchParams.text"
+               :search-params="emailStore.searchParams"
                actionLeft="4px"
                @jump="jumpContent"
                @refresh-success="onRefreshSuccess"
@@ -86,7 +86,7 @@ function onRefreshSuccess() {
 }
 
 function jumpContent(email) {
-  emailStore.contentData.email = emailStore.toContentEmail(email)
+  emailStore.contentData.email = { ...email }
   emailStore.contentData.delType = 'logic'
   emailStore.contentData.showDelete = true
   emailStore.contentData.showUnread = true
@@ -147,7 +147,6 @@ async function pullLatest() {
       return
     }
 
-    emailStore.applyFullList(list)
     for (const email of list.reverse()) {
       if (!isCurrent()) return
       email.reqAccountId = accountId
@@ -174,12 +173,11 @@ function cancelStar(email) {
 function getEmailList(emailId, size) {
   const accountId =  accountStore.currentAccountId;
   const allReceive = getAllReceive();
-  const search = emailStore.searchParams
-  return emailStore.fetchList(full =>
-    emailList(accountId, allReceive, emailId, 0, size, 0, full, search)
-  ).then(data => {
-    data.latestEmail.reqAccountId = accountId;
-    data.latestEmail.allReceive = allReceive;
+  return emailList({accountId, allReceive, emailId, timeSort: 0, size, type: 0}, emailStore.searchParams).then(data => {
+    if (data.latestEmail) {
+      data.latestEmail.reqAccountId = accountId;
+      data.latestEmail.allReceive = allReceive;
+    }
     return data;
   })
 }

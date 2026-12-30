@@ -8,7 +8,7 @@
                show-status
                actionLeft="4px"
                :star-cancel="starCancel"
-               :highlight-text="sendStore.searchParams.text"
+               :search-params="sendStore.searchParams"
                @jump="jumpContent"
                :type="'send'"
   >
@@ -50,9 +50,10 @@ watch(
 )
 
 function jumpContent(email) {
-  emailStore.contentData.email = emailStore.toContentEmail(email)
+  emailStore.contentData.email = { ...email }
   emailStore.contentData.delType = 'logic'
   emailStore.contentData.showDelete = true
+  emailStore.contentData.showUnread = false
   emailStore.contentData.showStar = true
   emailStore.contentData.showReply = true
   router.push({name: 'content', params: {mailbox: 'sent'}})
@@ -69,11 +70,11 @@ function cancelStar(email) {
 function getEmailList(emailId, size) {
   const accountId =  accountStore.currentAccountId;
   const allReceive = Number(accountStore.currentAccount?.allReceive || 0);
-  return emailStore.fetchList(full =>
-    emailList(accountId, allReceive, emailId, 0, size, 1, full, sendStore.searchParams)
-  ).then(data => {
-    data.latestEmail.reqAccountId = accountId;
-    data.latestEmail.allReceive = allReceive;
+  return emailList({accountId, allReceive, emailId, timeSort: 0, size, type: 1}, sendStore.searchParams).then(data => {
+    if (data.latestEmail) {
+      data.latestEmail.reqAccountId = accountId;
+      data.latestEmail.allReceive = allReceive;
+    }
     return data;
   })
 }

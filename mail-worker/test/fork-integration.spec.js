@@ -1,6 +1,6 @@
-import { createExecutionContext, env, fetchMock, SELF, waitOnExecutionContext } from 'cloudflare:test';
-import { parseHTML } from 'linkedom';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { createExecutionContext, env, SELF, waitOnExecutionContext } from 'cloudflare:test';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { decodeHTMLAttribute } from 'entities';
 import { notifyMailWs } from '../src/websocket/notify';
 
 const origin = 'https://mail.example.test';
@@ -51,14 +51,15 @@ function nextMessage(socket) {
 describe('fork mailbox routes', () => {
 	let owner, other, ownerToken;
 
-	beforeAll(async () => {
-		const initialized = await SELF.fetch(`${origin}/api/init/${encodeURIComponent(env.jwt_secret)}`);
-		expect(await initialized.text()).toBe('success');
+	beforeEach(async () => {
+		expect(await api('setting/websiteConfig')).toMatchObject({ code: 200 });
 		const domain = env.domain[0];
-		const email = `owner@${domain}`;
+		// The Workers pool reuses storage within a test file. Give each case its own mailboxes and auth cache keys.
+		const suffix = crypto.randomUUID();
+		const email = `owner-${suffix}@${domain}`;
 		const password = crypto.randomUUID().slice(0, 24);
 		owner = await registerMailbox(email, password);
-		other = await registerMailbox(`other@${domain}`, password);
+		other = await registerMailbox(`other-${suffix}@${domain}`, password);
 		const login = await api('login', post({ email, password }));
 		expect(login.code).toBe(200);
 		ownerToken = login.data.token;
@@ -78,8 +79,9 @@ describe('fork mailbox routes', () => {
 		expect(denied.data).toBeUndefined();
 		const detail = await api(route + sharedId);
 		expect(detail.code).toBe(200);
-		const { document } = parseHTML(detail.data.email.content);
-		const src = document.querySelector('img').getAttribute('src');
+		const [, imageSrc] = detail.data.email.content.match(/<img\b[^>]*\bsrc="([^"]+)"/i) ?? [];
+		expect(imageSrc).toBeDefined();
+		const src = decodeHTMLAttribute(imageSrc);
 		const proxy = new URL(src, origin);
 		expect(proxy.origin).toBe(origin);
 		expect(proxy.pathname).toBe('/proxy');
@@ -87,20 +89,21 @@ describe('fork mailbox routes', () => {
 		expect(src).not.toContain(ownerToken);
 		expect(src).not.toContain(share.data.token);
 
-		fetchMock.activate();
-		fetchMock.disableNetConnect();
+		const fetchImage = vi.fn(async () => new Response('test-image', {
+			headers: { 'Content-Type': 'image/png' },
+		}));
+		vi.stubGlobal('fetch', fetchImage);
 		try {
-			fetchMock.get(imageUrl.origin).intercept({ path: imageUrl.pathname })
-				.reply(200, 'test-image', { headers: { 'Content-Type': 'image/png' } });
 			const image = await SELF.fetch(proxy.href);
 			expect(image.status).toBe(200);
 			expect(image.headers.get('content-type')).toBe('image/png');
 			expect(await image.text()).toBe('test-image');
-			fetchMock.assertNoPendingInterceptors();
+			expect(String(fetchImage.mock.calls[0]?.[0])).toBe(imageUrl.href);
 			proxy.searchParams.delete('sig');
 			expect((await SELF.fetch(proxy.href)).status).toBe(403);
+			expect(fetchImage).toHaveBeenCalledTimes(1);
 		} finally {
-			fetchMock.deactivate();
+			vi.unstubAllGlobals();
 		}
 	});
 
@@ -114,6 +117,49 @@ describe('fork mailbox routes', () => {
 		const latest = await api(`email/latest?accountId=0&emailId=${empty.data.latestEmail.emailId}`, { headers });
 		expect(latest.code).toBe(200);
 		expect(latest.data.map(message => message.emailId)).toEqual([firstId]);
+	});
+
+	it('moves mail to a folder, trashes it, then restores it to that folder', async () => {
+		const messageId = await receive(owner, 'folder lifecycle');
+		const folder = await api('folder/add', post({ name: 'Work' }, ownerToken));
+		expect(folder.code).toBe(200);
+		const folderId = folder.data;
+		const moved = await api('email/move', {
+			method: 'PUT',
+			headers: { 'Content-Type': 'application/json', Authorization: ownerToken },
+			body: JSON.stringify({ folderId, emailIds: [messageId] }),
+		});
+		expect(moved.code).toBe(200);
+
+		const inbox = await api('email/list?accountId=' + owner.account_id + '&type=0&full=0', {
+			headers: { Authorization: ownerToken },
+		});
+		expect(inbox.data.list.some(message => message.emailId === messageId)).toBe(false);
+		const folderMail = await api('email/list?folderId=' + folderId + '&type=0&full=0', {
+			headers: { Authorization: ownerToken },
+		});
+		expect(folderMail.data.list.map(message => message.emailId)).toContain(messageId);
+
+		const trashed = await api('email/delete?emailIds=' + messageId, {
+			method: 'DELETE',
+			headers: { Authorization: ownerToken },
+		});
+		expect(trashed.code).toBe(200);
+		const trash = await api('email/list?folder=trash&size=10&full=0', {
+			headers: { Authorization: ownerToken },
+		});
+		expect(trash.data.list.map(message => message.emailId)).toContain(messageId);
+
+		const restored = await api('email/restore', {
+			method: 'PUT',
+			headers: { 'Content-Type': 'application/json', Authorization: ownerToken },
+			body: JSON.stringify({ emailIds: [messageId] }),
+		});
+		expect(restored.code).toBe(200);
+		const restoredFolder = await api('email/list?folderId=' + folderId + '&type=0&full=0', {
+			headers: { Authorization: ownerToken },
+		});
+		expect(restoredFolder.data.list.map(message => message.emailId)).toContain(messageId);
 	});
 
 	it('replies to heartbeats and delivers only the signed-in user’s inbox notification', async () => {

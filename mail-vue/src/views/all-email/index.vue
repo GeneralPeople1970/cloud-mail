@@ -16,15 +16,17 @@
                  @refresh-success="onRefreshSuccess"
                  @right-search="rightSearch"
                  @selection-change="selectionChange"
-                 :highlight-text="allEmailStore.searchParams.text"
+                 :search-params="allEmailStore.searchParams"
                  :type="'all-email'"
 
     >
       <template #first>
-        <Icon class="icon" icon="fluent:broom-sparkle-16-regular" width="22" height="22" @click="openBathDelete"/>
+        <MailToolbarButton v-if="hasPerm('all-email:delete')" :label="t('clearEmail')"
+                           icon="fluent:broom-sparkle-16-regular" :size="22" @click="openBatchDelete"/>
       </template>
       <template #afterReload>
-        <Icon class="icon share" v-if="selectedEmailCount > 0" icon="fluent:share-24-regular" width="21" height="21" @click="openBatchShare"/>
+        <MailToolbarButton v-if="selectedEmailCount && hasPerm('user:query')" :label="t('batchShare')"
+                           icon="fluent:share-24-regular" :size="21" @click="openBatchShare"/>
       </template>
     </emailScroll>
     <el-dialog v-model="showBathDelete" :title="$t('clearEmail')" width="335"
@@ -61,6 +63,9 @@
 </template>
 
 <script setup>
+import MailToolbarButton from '@/components/mail-toolbar-button/index.vue'
+import {hasPerm} from '@/perm/perm.js'
+import {trimMailSearch} from '@/utils/mail-search.js'
 import {starAdd, starCancel} from "@/request/star.js";
 import emailScroll from "@/components/email-scroll/index.vue"
 import {defineOptions, reactive, ref, watch, onActivated, onDeactivated} from "vue";
@@ -72,7 +77,6 @@ import {
   allEmailBatchDelete,
   allEmailLatest
 } from "@/request/all-email.js";
-import {Icon} from "@iconify/vue";
 import router from "@/router/index.js";
 import {useI18n} from 'vue-i18n';
 import {toUtc} from "@/utils/day.js";
@@ -171,7 +175,7 @@ watch(() => Boolean(sysEmailScroll.value?.latestEmail), ready => {
   if (ready && waitingForList) schedulePullLatest()
 })
 
-function openBathDelete() {
+function openBatchDelete() {
   showBathDelete.value = true
 }
 
@@ -238,9 +242,9 @@ function batchDelete() {
 }
 
 function rightSearch(type, value) {
-  const typeMap = {name: 'sender', user: 'user', account: 'account'}
+  const typeMap = {name: 'sender', user: 'user', account: 'account', subject: 'subject'}
   allEmailStore.setSearchParams({
-    text: value || '',
+    text: trimMailSearch(value),
     type: typeMap[type] || 'subject',
     startDate: '',
     endDate: '',
@@ -248,9 +252,10 @@ function rightSearch(type, value) {
 }
 
 function jumpContent(email) {
-  emailStore.contentData.email = emailStore.toContentEmail(email)
+  emailStore.contentData.email = { ...email }
   emailStore.contentData.delType = 'physics'
   emailStore.contentData.showDelete = true
+  emailStore.contentData.showUnread = false
   emailStore.contentData.showStar = false
   emailStore.contentData.showReply = false
   router.push({name: 'content', params: {mailbox: 'all-mail'}})
@@ -259,17 +264,16 @@ function jumpContent(email) {
 
 function getEmailList(emailId, size) {
   const search = allEmailStore.searchParams
-  return emailStore.fetchList(full => allEmailList({
+  return allEmailList({
     emailId,
     size,
-    full,
     timeSort: params.timeSort,
     type: search.status || 'all',
     text: search.text,
     searchType: search.type,
     startDate: search.startDate,
     endDate: search.endDate,
-  }))
+  })
 }
 
 // 短时间多条推送合并成一次补拉。
@@ -312,7 +316,6 @@ async function pullLatest() {
       return
     }
 
-    emailStore.applyFullList(list)
     for (const email of list.reverse()) {
       if (!isCurrent()) return
       if (sysEmailScroll.value.addItem(email)) await sleep(50)
@@ -390,7 +393,4 @@ async function pullLatest() {
   width: 303px;
 }
 
-.icon {
-  cursor: pointer;
-}
 </style>

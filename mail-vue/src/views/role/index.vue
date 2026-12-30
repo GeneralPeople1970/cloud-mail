@@ -92,8 +92,9 @@
               :value="item.value"
           />
         </el-select>
-        <div class="dialog-input">
-          <el-input-number :placeholder="$t('order')" :min="0" :max="9999" v-model.number="form.sort"
+        <div class="dialog-input role-sort">
+          <label for="role-sort">{{ $t('order') }}</label>
+          <el-input-number id="role-sort" :min="0" :max="9999" v-model.number="form.sort"
                            controls-position="right" autocomplete="off"/>
         </div>
         <div class="dialog-input limit-field">
@@ -141,7 +142,7 @@
                     <el-option :label="$t('total')" value="count"/>
                     <el-option :label="$t('daily')" value="day"/>
                     <el-option :label="$t('internal')" value="internal"/>
-                    <el-option :label="$t('btnBan')" value="ban"/>
+                    <el-option v-if="form.sendType === 'ban'" :label="$t('btnBan')" value="ban" disabled/>
                   </el-select>
               </span>
               <span class="send-num" v-if="data.permKey === 'account:add'" @click.stop>
@@ -151,6 +152,11 @@
                 <el-input-number v-model="form.accountCount" controls-position="right" :min="0" :max="99999"
                                  size="small" :placeholder="$t('total')">
                 </el-input-number>
+              </span>
+              <span class="send-num" v-if="data.permKey === 'folder:add'" @click.stop>
+                <el-input-number v-model="form.folderCount" controls-position="right" :min="0" :max="99999"
+                                 :precision="0" :value-on-clear="0" size="small" :aria-label="node.label"
+                                 :placeholder="$t('total')"/>
               </span>
             </div>
           </template>
@@ -206,6 +212,7 @@ const form = reactive({
   sendCount: 0,
   accountCount: 0,
   randomEmailCount: 0,
+  folderCount: 0,
   sort: 0,
   isDefault: 0,
   availDomain: []
@@ -352,6 +359,7 @@ function resetForm() {
   form.sendCount = 0
   form.accountCount = 0
   form.randomEmailCount = 0
+  form.folderCount = 0
   form.banEmail = []
   form.availDomain = []
   tree.value.setCheckedKeys([])
@@ -369,6 +377,7 @@ function openRoleSet(role) {
   form.sendCount = role.sendCount
   form.accountCount = role.accountCount
   form.randomEmailCount = role.randomEmailCount || 0
+  form.folderCount = role.folderCount ?? 0
   form.banEmail = role.banEmail
   form.availDomain = role.availDomain
   nextTick(() => {
@@ -545,6 +554,13 @@ window.onresize = () => {
 .dialog-box {
   .dialog-input {
     margin-bottom: 15px !important;
+  }
+
+  .role-sort {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
   }
 }
 

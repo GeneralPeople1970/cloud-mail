@@ -1,7 +1,8 @@
 <template>
   <div class="random-email-box">
     <emailScroll ref="randomEmailScroll"
-                 :get-emailList="getEmailList"
+                 :get-email-list="getEmailList"
+                 :prefetch-detail="false"
                  :show-star="false"
                  :allow-delete="false"
                  :show-checkbox="false"
@@ -10,54 +11,62 @@
                  actionLeft="4px"
                  :show-account-icon="false"
                  :time-sort="params.timeSort"
-                 :item-height="65"
-                 :type="'all-email'"
+                 type="all-email"
                  @jump="jumpContent"
     >
       <template #first>
         <div class="random-toolbar">
-          <el-input
-              v-model="randomLocal"
-              :placeholder="$t('randomPrefix')"
-              class="segment-input random-local"
-              readonly
-          />
-          <span class="at-symbol">@</span>
-          <el-select
-              v-model="domainPrefix"
-              class="middle-select"
-              clearable
-              :placeholder="$t('customMiddleOptional')"
-              :disabled="domainPrefixOptions.length === 0"
-              @change="search"
-          >
-            <el-option
-                v-for="prefix in domainPrefixOptions"
-                :key="prefix"
-                :label="prefix"
-                :value="prefix"
+          <div class="address-fields">
+            <el-input
+                v-model="randomLocal"
+                size="small"
+                :aria-label="$t('randomPrefix')"
+                :placeholder="$t('randomPrefix')"
+                class="random-local"
+                readonly
             />
-          </el-select>
-          <el-select v-model="baseDomain" class="domain-select" @change="search">
-            <el-option
-                v-for="domain in baseDomainList"
-                :key="domain"
-                :label="domain"
-                :value="domain"
-            />
-          </el-select>
-          <Icon class="icon toolbar-icon" icon="iconoir:copy" width="20" height="20" @click="copyAddress"/>
-          <Icon class="icon toolbar-icon" icon="fluent:share-24-regular" width="20" height="20" @click="openShare"/>
-          <Icon class="icon toolbar-icon random-icon" :class="quotaExhausted ? 'disabled-icon' : ''" icon="iconoir:shuffle" width="20" height="20" @click="generateRandom"/>
-          <Icon class="icon toolbar-icon" icon="iconoir:search" width="20" height="20" @click="search"/>
-          <Icon class="icon toolbar-icon" @click="changeTimeSort" icon="material-symbols-light:timer-arrow-down-outline"
-                v-if="params.timeSort === 0" width="28" height="28"/>
-          <Icon class="icon toolbar-icon" @click="changeTimeSort" icon="material-symbols-light:timer-arrow-up-outline" v-else
-                width="28" height="28"/>
-        </div>
-        <div class="current-address" v-if="currentAddress">
-          <span>{{ currentAddress }}</span>
-          <span class="quota-text">{{ quotaText }}</span>
+            <span class="at-symbol" aria-hidden="true">@</span>
+            <el-select
+                v-model="domainPrefix"
+                size="small"
+                class="middle-select"
+                clearable
+                :aria-label="$t('customMiddleOptional')"
+                :placeholder="$t('customMiddleOptional')"
+                :disabled="domainPrefixOptions.length === 0"
+                @change="search"
+            >
+              <el-option
+                  v-for="prefix in domainPrefixOptions"
+                  :key="prefix"
+                  :label="prefix"
+                  :value="prefix"
+              />
+            </el-select>
+            <el-select v-model="baseDomain" size="small" class="domain-select" :aria-label="$t('domain')" @change="search">
+              <el-option
+                  v-for="domain in baseDomainList"
+                  :key="domain"
+                  :label="domain"
+                  :value="domain"
+              />
+            </el-select>
+          </div>
+          <div class="toolbar-actions">
+            <MailToolbarButton :label="$t('copy')" icon="iconoir:copy" @click="copyAddress"/>
+            <MailToolbarButton :label="$t('shareEmailLink')" icon="fluent:share-24-regular" @click="openShare"/>
+            <MailToolbarButton :label="$t(quotaExhausted ? 'randomEmailQuotaExceeded' : 'generateRandom')"
+                               icon="iconoir:shuffle" :aria-disabled="quotaExhausted" :disabled="generating"
+                               @click="generateRandom"/>
+            <MailToolbarButton :label="$t('search')" icon="iconoir:search" @click="search"/>
+            <MailToolbarButton :label="$t('sortByTime')" :aria-pressed="Boolean(params.timeSort)"
+                               :icon="params.timeSort ? 'material-symbols-light:timer-arrow-up-outline' : 'material-symbols-light:timer-arrow-down-outline'"
+                               :size="26" @click="changeTimeSort"/>
+          </div>
+          <div v-if="currentAddress" class="current-address">
+            <span>{{ currentAddress }}</span>
+            <span class="quota-text">{{ quotaText }}</span>
+          </div>
         </div>
       </template>
       <template #name="{ email }">
@@ -72,8 +81,8 @@
 </template>
 
 <script setup>
-import {computed, defineOptions, onMounted, reactive, ref, watch} from "vue";
-import {Icon} from "@iconify/vue";
+import {computed, onMounted, reactive, ref, watch} from "vue";
+import MailToolbarButton from "@/components/mail-toolbar-button/index.vue";
 import router from "@/router/index.js";
 import {useRoute} from "vue-router";
 import {useI18n} from "vue-i18n";
@@ -99,6 +108,7 @@ const domainPrefix = ref('')
 const baseDomain = ref('')
 const activeAddress = ref('')
 const shareShow = ref(false)
+const generating = ref(false)
 const quota = reactive({
   limit: 0,
   used: 0,
@@ -277,6 +287,7 @@ function applyAddress(address) {
 }
 
 function generateRandom() {
+  if (generating.value) return
   if (quotaExhausted.value) {
     ElMessage({
       message: t('randomEmailQuotaExceeded'),
@@ -286,6 +297,7 @@ function generateRandom() {
     return
   }
 
+  generating.value = true
   randomEmailGenerate({
     baseDomain: baseDomain.value,
     domainPrefix: domainPrefix.value
@@ -293,6 +305,8 @@ function generateRandom() {
     applyAddress(data.address)
     applyQuota(data)
     search()
+  }).finally(() => {
+    generating.value = false
   })
 }
 
@@ -435,113 +449,65 @@ watch([() => route.name, activeAddress, () => params.timeSort, () => isAutoRefre
   overflow: hidden;
 }
 
-.random-toolbar {
+.random-toolbar,
+.address-fields,
+.toolbar-actions,
+.current-address {
   display: flex;
-  align-items: center;
-  gap: 8px;
   flex-wrap: wrap;
+  align-items: center;
 }
 
-.segment-input {
-  height: 28px;
+.random-toolbar {
+  min-width: 0;
+  gap: 4px 10px;
+  padding-block: 4px;
+}
 
-  :deep(.el-input__wrapper) {
-    min-height: 28px;
-  }
+.address-fields {
+  gap: 6px;
+  min-width: 0;
+  --el-component-size-small: 28px;
 }
 
 .random-local {
-  width: 155px;
-}
-
-.at-symbol {
-  color: var(--el-text-color-regular);
-  line-height: 28px;
-  user-select: none;
-}
-
-.middle-select {
-  width: 150px;
-}
-
-.domain-select {
   width: 145px;
+  max-width: 100%;
 }
 
 .middle-select,
 .domain-select {
-  :deep(.el-select__wrapper) {
-    padding: 2px 10px;
-    min-height: 28px;
-  }
+  width: 140px;
+  max-width: 100%;
+}
+
+.at-symbol {
+  color: var(--regular-text-color);
+  user-select: none;
+}
+
+.toolbar-actions {
+  gap: 4px;
 }
 
 .current-address {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  width: 100%;
-  padding: 3px 0 0;
-  color: var(--el-text-color-regular);
-  font-size: 14px;
-  line-height: 20px;
-  word-break: break-all;
+  flex: 1 0 100%;
+  min-width: 0;
+  gap: 4px 10px;
+  color: var(--regular-text-color);
+  overflow-wrap: anywhere;
 }
 
 .quota-text {
   color: var(--el-text-color-secondary);
   font-size: 12px;
-  white-space: nowrap;
-}
-
-.icon {
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.toolbar-icon,
-.random-icon {
-  filter: none;
-  text-shadow: none;
-  color: var(--el-text-color-primary);
-  opacity: 1;
-}
-
-.disabled-icon {
-  cursor: not-allowed;
-  color: var(--el-text-color-disabled);
-  opacity: 0.45;
-}
-
-:deep(.toolbar-icon *),
-:deep(.random-icon *) {
-  filter: none;
-  text-shadow: none;
-  opacity: 1;
-}
-
-:deep(.header-actions) {
-  padding-top: 8px;
-  padding-bottom: 8px;
-  align-items: flex-start;
 }
 
 @media (max-width: 767px) {
-  .random-toolbar {
-    gap: 6px;
-  }
-
-  .random-local {
-    width: 128px;
-  }
-
-  .middle-select {
-    width: 124px;
-  }
-
+  .random-local,
+  .middle-select,
   .domain-select {
-    width: 132px;
+    width: 128px;
   }
 }
 </style>

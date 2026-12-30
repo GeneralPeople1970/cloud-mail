@@ -1,17 +1,18 @@
 import { env } from 'cloudflare:test';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import app from '../src/hono/webs';
 import KvConst from '../src/const/kv-const';
 import settingService from '../src/service/setting-service';
 
 function requestInit(bindings = env) {
-	return app.request(`/init/${encodeURIComponent(bindings.jwt_secret)}`, {}, bindings);
+	return app.request('/setting/websiteConfig', {}, bindings);
 }
 
 async function initialize(bindings = env) {
+	await env.kv.delete(KvConst.SETTING);
 	const response = await requestInit(bindings);
 	expect(response.status).toBe(200);
-	expect(await response.text()).toBe('success');
+	expect(await response.json()).toMatchObject({ code: 200 });
 }
 
 async function seedLegacyShare() {
@@ -30,6 +31,32 @@ async function seedLegacyShare() {
 }
 
 describe('upstream and fork database migrations', () => {
+	beforeEach(async () => {
+		// The Workers pool reuses D1 within this file. Each migration starts from its own fixture schema.
+		const { db, kv } = env;
+		const { results: tables } = await db.prepare(
+			"SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*'"
+		).all();
+		if (tables.length) {
+			await db.batch(tables.map(({ name }) => db.prepare(`DROP TABLE IF EXISTS "${name.replaceAll('"', '""')}"`)));
+		}
+		await kv.delete(KvConst.SETTING);
+	});
+
+	it('adds the trash menu once and preserves a later hidden-menu choice after cache refresh', async () => {
+		await initialize();
+		const { db } = env;
+		await db.prepare("UPDATE setting SET sidebar_menu_config = 'inbox,debug', sidebar_menu_version = 0").run();
+		await initialize();
+		expect(await db.prepare('SELECT sidebar_menu_config, sidebar_menu_version FROM setting').first())
+			.toEqual({ sidebar_menu_config: 'inbox,debug,trash', sidebar_menu_version: 1 });
+
+		await db.prepare("UPDATE setting SET sidebar_menu_config = 'inbox,debug'").run();
+		await initialize();
+		expect(await db.prepare('SELECT sidebar_menu_config, sidebar_menu_version FROM setting').first())
+			.toEqual({ sidebar_menu_config: 'inbox,debug', sidebar_menu_version: 1 });
+	});
+
 	it('initializes an empty database before creating the admin and refreshing KV', async () => {
 		await initialize({ ...env, password: crypto.randomUUID() });
 
@@ -45,6 +72,22 @@ describe('upstream and fork database migrations', () => {
 		await initialize({ ...env, password: crypto.randomUUID() });
 		expect(await adminQuery.first()).toEqual(admin);
 		expect(await env.db.prepare("SELECT name FROM sqlite_master WHERE name = 'idx_email_user_create_time'").first('name')).toBe('idx_email_user_create_time');
+	});
+
+	it('repairs a partial 3.7 email migration and preserves existing mail', async () => {
+		await initialize();
+		const { db } = env;
+		await db.prepare('DROP INDEX idx_email_folder').run();
+		await db.prepare('ALTER TABLE email DROP COLUMN folder_id').run();
+		const emailId = await db.prepare("INSERT INTO email (account_id, user_id, subject, content) VALUES (7, 42, 'before repair', 'body') RETURNING email_id").first('email_id');
+
+		await initialize();
+
+		const columns = await db.prepare("SELECT name FROM pragma_table_info('email') WHERE name IN ('trash_time', 'folder_id', 'summary') ORDER BY name").all();
+		expect(columns.results.map(column => column.name)).toEqual(['folder_id', 'summary', 'trash_time']);
+		expect(await db.prepare('SELECT email_id, subject, folder_id, trash_time FROM email WHERE email_id = ?').bind(emailId).first())
+			.toEqual({ email_id: emailId, subject: 'before repair', folder_id: 0, trash_time: null });
+		expect(await db.prepare("SELECT perm_key FROM perm WHERE perm_key = 'folder:add'").first('perm_key')).toBe('folder:add');
 	});
 
 	it('upgrades and reopens a populated fork without changing its settings, grants or links', async () => {
@@ -99,8 +142,7 @@ describe('upstream and fork database migrations', () => {
 			VALUES (8, 'duplicate@example.com', 42, 43, 'admin', 'original-hash')`).run();
 		const original = await db.prepare('SELECT * FROM email_share_link ORDER BY share_link_id').all();
 		const response = await requestInit();
-		expect(response.status).toBe(500);
-		expect(await response.text()).not.toBe('success');
+		expect(await response.json()).toMatchObject({ code: 500 });
 		expect((await db.prepare('SELECT * FROM email_share_link ORDER BY share_link_id').all()).results).toEqual(original.results);
 		expect(await db.prepare(`SELECT "notnull" FROM pragma_table_info('email_share_link') WHERE name = 'account_id'`).first('notnull')).toBe(1);
 		expect(await db.prepare("SELECT name FROM sqlite_master WHERE name = 'email_share_link_v3_4_old'").first()).toBeNull();
@@ -118,8 +160,9 @@ describe('upstream and fork database migrations', () => {
 			]);
 		}
 		const response = await requestInit();
-		expect(response.status).toBe(409);
-		expect(await response.text()).toContain('email_share_link_v3_4_old');
+		const failure = await response.json();
+		expect(failure.code).toBe(409);
+		expect(failure.message).toContain('email_share_link_v3_4_old');
 		expect(await db.prepare('SELECT token_hash FROM email_share_link_v3_4_old WHERE share_link_id = 21').first('token_hash')).toBe('original-hash');
 		if (withLiveTable) {
 			expect(await db.prepare('SELECT marker FROM email_share_link').first('marker')).toBe('keep both');
