@@ -3,34 +3,16 @@
     <h1 align="center">Cloud Mail</h1>
     <p align="center"><strong>基于 Cloudflare 的一站式邮箱服务平台</strong></p>
     <p align="center">
-        <a href="https://www.cloudflare.com/" target="_blank">
-            <img src="https://img.shields.io/badge/Cloudflare-F38020?labelColor=F38020&amp;color=F38020&amp;logo=cloudflare&amp;logoColor=white" alt="Cloudflare" />
-        </a>
-        <a href="https://github.com/maillab/cloud-mail/releases" target="_blank" >
-            <img src="https://img.shields.io/github/v/release/maillab/cloud-mail?logo=github&amp;logoColor=white" alt="releases" />
-        </a>
-        <a href="https://github.com/maillab/cloud-mail/tree/main?tab=MIT-1-ov-file" target="_blank" >
-            <img src="https://img.shields.io/badge/license-MIT-green" />
-        </a>  
-    </p>
-    <p align="center" >
-        <a href="https://skymail.ink">在线演示</a> · <a href="https://docs.skymail.ink">部署文档</a> ·
-        <a align="center"><a href="README-en.md">English</a> | 简体中文 | <a href="README-ja.md">日本語</a></a>
-    </p>
-    <p align="center">
-        <a href="https://trendshift.io/repositories/20459" target="_blank" >
-            <img src="https://trendshift.io/api/badge/repositories/20459" alt="trendshift" >
-        </a>
-        <a href="https://hellogithub.com/repository/1b1da1f9ae4c4175baa3d762b4e0ba41" target="_blank">
-            <img src="https://api.hellogithub.com/v1/widgets/recommend.svg?rid=1b1da1f9ae4c4175baa3d762b4e0ba41" alt="HelloGitHub" />
-        </a>
+        简体中文 | <a href="/README-en.md">English</a> | <a href="/README-ja.md">日本語</a>
     </p>
 </p>
 
 
 ## 项目简介
 
-只需要一个域名，就可以创建多个不同的邮箱，类似各大邮箱平台，本项目支持部署到 Cloudflare Workers ，降低服务器成本，搭建自己的邮箱服务
+只需要一个域名，就可以创建多个不同的邮箱，类似各大邮箱平台，本项目支持部署到 Cloudflare Workers ，降低服务器成本，搭建自己的邮箱服务。
+
+本分支在原版基础上增加了随机邮箱、邮件分享、过期邮件清理、全部邮箱聚合、登录域名展示、侧边栏控制和部署诊断等增强功能，适合需要临时收件、公开分享邮件和后台精细管理的使用场景。
 
 ## 项目展示
 
@@ -38,24 +20,6 @@
 |--------------------------|--------------------------|
 | ![](/doc/demo/demo2.jpg) | ![](/doc/demo/demo3.jpg) |
 
-
-## 推荐项目
-
-<table>
-  <tr>
-    <td valign="middle">
-      <a href="https://github.com/pixtalelab/pixtale">
-        <img width="30" src="https://img.022335.xyz/logo.png" alt="Pixtale" align="middle">
-      </a>
-    </td>
-    <td valign="middle">
-      <a href="https://github.com/pixtalelab/pixtale">Pixtale</a>
-    </td>
-    <td valign="middle">
-      一个自托管云存储相册应用
-    </td>
-  </tr>
-</table>
 
 ## 功能介绍
 
@@ -83,7 +47,23 @@
 
 - **📜 更多功能**：正在开发中...
 
+## 二开增强功能
 
+- **🎲 随机邮箱**：支持按域名、长度、字符模式和角色配额生成随机地址，随机收件箱只读查看。
+
+- **🔗 邮件分享**：支持为注册邮箱或随机地址生成公开分享链接，并在后台管理、删除分享链接，查看邮件数量和访问次数。
+
+- **🧹 过期邮件清理**：管理员可按天数筛选并批量删除过期邮件，也可开启每日自动清理。
+
+- **📬 全部邮箱聚合**：收件箱和发件箱支持全部邮箱视图，便于集中查看当前用户的邮件。
+
+- **🌐 登录域名展示**：登录/注册页可单独配置展示域名，不影响实际收发、注册校验和权限控制。
+
+- **🧭 侧边栏控制**：系统设置中可控制菜单显示，调试入口默认隐藏并可按需开启。
+
+- **🩺 调试诊断**：提供部署配置、当前用户、随机邮箱、分享接口、缓存和前端资源状态检查，便于排查白屏和部署问题。
+
+- **🔒 部署绑定保护**：Workers Builds 从构建变量注入已有 D1/KV 绑定，缺少配置时中止部署；后续同步上游须保留此能力，详见 [部署与同步说明](docs/WORKERS_BUILDS.md)。
 
 ## 技术栈
 
@@ -152,12 +132,4 @@ cloud-mail
 
 ## 许可证
 
-本项目采用 [MIT](LICENSE) 许可证	
-
-
-## 交流
-
-[Telegram](https://t.me/cloud_mail_tg)
-
-
-
+本项目采用 [MIT](LICENSE) 许可证

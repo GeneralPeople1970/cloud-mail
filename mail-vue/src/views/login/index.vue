@@ -16,9 +16,9 @@
         <span class="form-title">{{ settingStore.settings.title }}</span>
         <span class="form-desc" v-if="show === 'login'">{{ $t('loginTitle') }}</span>
         <span class="form-desc" v-else>{{ $t('regTitle') }}</span>
-        <div v-show="show === 'login'">
+        <form v-show="show === 'login'" autocomplete="on" @submit.prevent="submit">
           <el-input :class="!hideLoginDomain ? 'email-input' : ''" v-model="form.email"
-                    type="text" :placeholder="$t('emailAccount')" autocomplete="off" @keyup.enter="submit">
+                    id="login-email" name="username" type="text" :placeholder="$t('emailAccount')" autocomplete="username">
             <template #append v-if="!hideLoginDomain">
               <div @click.stop="openSelect">
                 <el-select
@@ -42,7 +42,7 @@
               </div>
             </template>
           </el-input>
-          <el-input v-model="form.password" :placeholder="$t('password')" type="password" autocomplete="off" @keyup.enter="submit">
+          <el-input v-model="form.password" id="login-password" name="password" :placeholder="$t('password')" type="password" autocomplete="current-password">
           </el-input>
           <div id="login-turnstile">
             <div v-if="show === 'login' && verifyShow" class="auth-turnstile">
@@ -50,7 +50,7 @@
               <span class="turnstile-error" v-if="botJsError">{{ $t('verifyModuleFailed', {action: $t('loginBtn')}) }}</span>
             </div>
           </div>
-          <el-button class="btn" type="primary" @click="submit" :loading="loginLoading"
+          <el-button class="btn" type="primary" native-type="submit" :loading="loginLoading"
           >{{ $t('loginBtn') }}
           </el-button>
           <el-button v-for="p in oauthProviders" :key="p.key" class="btn" style="margin-top: 10px" @click="oauthLogin(p.key)">
@@ -58,10 +58,10 @@
             <Icon v-else :icon="p.icon" width="18" height="18" style="margin-right: 10px" />
             {{ p.label }}
           </el-button>
-        </div>
-        <div v-show="show !== 'login'">
+        </form>
+        <form v-show="show !== 'login'" autocomplete="on" @submit.prevent="submitRegister">
           <el-input :class="!hideLoginDomain ? 'email-input' : ''" v-model="registerForm.email" type="text" :placeholder="$t('emailAccount')"
-                    autocomplete="off" @keyup.enter="submitRegister">
+                    id="register-email" name="username" autocomplete="username">
             <template #append v-if="!hideLoginDomain">
               <div @click.stop="openSelect">
                 <el-select
@@ -85,20 +85,20 @@
               </div>
             </template>
           </el-input>
-          <el-input v-model="registerForm.password" :placeholder="$t('password')" type="password" autocomplete="off" @keyup.enter="submitRegister"/>
+          <el-input v-model="registerForm.password" id="register-password" name="new-password" :placeholder="$t('password')" type="password" autocomplete="new-password"/>
           <el-input v-model="registerForm.confirmPassword" :placeholder="$t('confirmPwd')" type="password"
-                    autocomplete="off" @keyup.enter="submitRegister"/>
+                    id="register-confirm-password" name="confirm-password" autocomplete="new-password"/>
           <el-input v-if="settingStore.settings.regKey === 0" v-model="registerForm.code" :placeholder="$t('regKey')"
-                    type="text" autocomplete="off" @keyup.enter="submitRegister"/>
+                    type="text" autocomplete="off"/>
           <el-input v-if="settingStore.settings.regKey === 2" v-model="registerForm.code"
-                    :placeholder="$t('regKeyOptional')" type="text" autocomplete="off" @keyup.enter="submitRegister"/>
+                    :placeholder="$t('regKeyOptional')" type="text" autocomplete="off"/>
           <div id="register-turnstile">
             <div v-if="show === 'register' && verifyShow" class="auth-turnstile">
               <div ref="registerTurnstileContainer" :key="turnstileContainerKey"></div>
               <span class="turnstile-error" v-if="botJsError">{{ $t('verifyModuleFailed', {action: $t('regBtn')}) }}</span>
             </div>
           </div>
-          <el-button class="btn" style="margin: 0" type="primary" @click="submitRegister" :loading="registerLoading"
+          <el-button class="btn" style="margin: 0" type="primary" native-type="submit" :loading="registerLoading"
           >{{ $t('regBtn') }}
           </el-button>
           <el-button v-for="p in oauthProviders" :key="p.key" class="btn" style="margin-top: 10px" @click="oauthLogin(p.key)">
@@ -106,7 +106,7 @@
             <Icon v-else :icon="p.icon" width="18" height="18" style="margin-right: 10px" />
             {{ p.label }}
           </el-button>
-        </div>
+        </form>
         <template v-if="settingStore.settings.register === 0">
           <div class="switch" @click="show = 'register'" v-if="show === 'login'">{{ $t('noAccount') }}
             <span>{{ $t('regSwitch') }}</span></div>
@@ -117,7 +117,7 @@
     </div>
     <el-dialog class="bind-dialog" v-model="showBindForm"  title="注册邮箱" >
       <div class="bind-container">
-        <el-input :class="!hideLoginDomain ? 'email-input' : ''" v-model="bindForm.email" type="text" :placeholder="$t('emailAccount')" autocomplete="off" @keyup.enter="bind">
+        <el-input :class="!hideLoginDomain ? 'email-input' : ''" v-model="bindForm.email" id="bind-email" name="username" type="text" :placeholder="$t('emailAccount')" autocomplete="username" @keyup.enter="bind">
           <template #append v-if="!hideLoginDomain">
             <div @click.stop="openSelect">
               <el-select
@@ -149,9 +149,6 @@
         </el-button>
       </div>
     </el-dialog>
-    <a v-show="settingStore.settings.projectLink" class="github" href="https://github.com/maillab/cloud-mail">
-      <Icon icon="mingcute:github-line" color="#1890ff" width="20" height="20" />
-    </a>
   </div>
 </template>
 
@@ -225,9 +222,12 @@ const registerForm = reactive({
   confirmPassword: '',
   code: null
 })
-const domainList = settingStore.domainList;
+const domainList = computed(() => {
+  const list = settingStore.settings.loginRegisterDomainList
+  return Array.isArray(list) && list.length > 0 ? list : settingStore.domainList
+});
 const registerLoading = ref(false)
-suffix.value = domainList[0]
+suffix.value = domainList.value[0]
 const verifyShow = ref(false)
 let verifyToken = ''
 let turnstileId = null
@@ -316,16 +316,27 @@ const loginOpacity = computed(() => {
   return uiStore.dark ? `rgba(0, 0, 0, ${opacity})` : `rgba(255, 255, 255, ${opacity})`
 })
 
+const loginDarkenFactor = computed(() => {
+  const factor = Number(settingStore.settings.loginDarkenFactor ?? 0)
+  if (Number.isNaN(factor)) return 0
+  return Math.min(1, Math.max(0, factor))
+})
+
 const hideLoginDomain = computed(() => settingStore.settings.loginDomain === 1)
 
 const background = computed(() => {
-
-  return settingStore.settings.background ? {
-    'background-image': `url(${cvtR2Url(settingStore.settings.background)})`,
-    'background-repeat': 'no-repeat',
-    'background-size': 'cover',
-    'background-position': 'center'
-  } : ''
+  const bg = settingStore.settings.background
+  if (!bg) return ''
+  const bgUrl = cvtR2Url(bg)
+  return {
+    'background-image': `
+      linear-gradient(rgba(0, 0, 0, ${loginDarkenFactor.value}), rgba(0, 0, 0, ${loginDarkenFactor.value})),
+      url(${bgUrl})
+    `,
+    'background-repeat': 'no-repeat, no-repeat',
+    'background-size': 'cover, cover',
+    'background-position': 'center, center'
+  }
 })
 
 const openSelect = () => {
@@ -333,11 +344,15 @@ const openSelect = () => {
 }
 
 const getFullEmail = (email) => {
-  return hideLoginDomain.value ? email : email + suffix.value
+  const value = String(email || '').trim()
+  if (isEmail(value)) {
+    return value
+  }
+  return hideLoginDomain.value ? value : value + suffix.value
 }
 
 const getEmailName = (email) => {
-  return email.split('@')[0]
+  return String(email || '').split('@')[0]
 }
 
 function oauthLogin(provider) {
@@ -500,7 +515,7 @@ const submit = () => {
 
 async function saveToken(token) {
   localStorage.setItem('token', token)
-  refreshWebsiteConfig()
+  await refreshWebsiteConfig()
   const user = await loginUserInfo();
   accountStore.currentAccountId = user.account.accountId;
   accountStore.currentAccount = user.account;
@@ -516,11 +531,14 @@ async function saveToken(token) {
 }
 
 function refreshWebsiteConfig() {
-  websiteConfig().then(setting => {
+  return websiteConfig().then(setting => {
     settingStore.settings = setting
     settingStore.domainList = setting.domainList
-    if (!suffix.value && setting.domainList.length > 0) {
-      suffix.value = setting.domainList[0]
+    const visibleDomains = Array.isArray(setting.loginRegisterDomainList) && setting.loginRegisterDomainList.length > 0
+        ? setting.loginRegisterDomainList
+        : setting.domainList
+    if ((!suffix.value || !visibleDomains.includes(suffix.value)) && visibleDomains.length > 0) {
+      suffix.value = visibleDomains[0]
     }
     document.title = setting.title
   }).catch(e => {
@@ -766,23 +784,6 @@ function submitRegister() {
 .setting-icon {
   position: relative;
   top: 6px;
-}
-
-.github {
-  position: fixed;
-  width: 35px;
-  height: 35px;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  border-radius: 50%;
-  background: var(--el-bg-color);
-  bottom: 10px;
-  right: 10px;
-  z-index: 1000;
-  border: 1px solid var(--el-border-color-light);
-  box-shadow: var(--el-box-shadow-light);
-  cursor: pointer;
 }
 
 :deep(.el-input-group__append) {

@@ -15,12 +15,16 @@
                  @jump="jumpContent"
                  @refresh-success="onRefreshSuccess"
                  @right-search="rightSearch"
+                 @selection-change="selectionChange"
                  :highlight-text="allEmailStore.searchParams.text"
                  :type="'all-email'"
 
     >
       <template #first>
         <Icon class="icon" icon="fluent:broom-sparkle-16-regular" width="22" height="22" @click="openBathDelete"/>
+      </template>
+      <template #afterReload>
+        <Icon class="icon share" v-if="selectedEmailCount > 0" icon="fluent:share-24-regular" width="21" height="21" @click="openBatchShare"/>
       </template>
     </emailScroll>
     <el-dialog v-model="showBathDelete" :title="$t('clearEmail')" width="335"
@@ -48,13 +52,18 @@
         </div>
       </div>
     </el-dialog>
+    <email-share-dialog
+        v-model="shareShow"
+        :batch-addresses="shareAddresses"
+        admin
+    />
   </div>
 </template>
 
 <script setup>
 import {starAdd, starCancel} from "@/request/star.js";
 import emailScroll from "@/components/email-scroll/index.vue"
-import {defineOptions, reactive, ref, watch, onMounted, onBeforeUnmount} from "vue";
+import {defineOptions, reactive, ref, watch, onActivated, onDeactivated} from "vue";
 import {useAllEmailStore} from "@/store/all-email.js";
 import {useEmailStore} from "@/store/email.js";
 import {
@@ -69,6 +78,7 @@ import {useI18n} from 'vue-i18n';
 import {toUtc} from "@/utils/day.js";
 import {sleep} from "@/utils/time-utils.js";
 import {useSettingStore} from "@/store/setting.js";
+import EmailShareDialog from "@/components/email-share-dialog/index.vue";
 import {allEmailWs, isAutoRefreshEnabled} from "@/websocket/client.js";
 
 defineOptions({
@@ -83,18 +93,26 @@ const clearTime = ref('')
 const sysEmailScroll = ref({})
 const showBathDelete = ref(false)
 const clearLoading = ref(false)
+const shareShow = ref(false)
+const shareAddresses = ref([])
+const selectedEmailCount = ref(0)
 let pullTimer = null
+let waitingForList = false
+let viewVersion = 0
 
-onMounted(() => {
+onActivated(() => {
   // 全部邮件实时：连共享 hub，含无人收件；重连后补拉
   allEmailWs.start({
     isEnabled: () => isAutoRefreshEnabled(settingStore.settings.autoRefresh),
-    onMessage: () => schedulePullLatest(),
-    onReconnect: () => schedulePullLatest(),
+    onMessage: schedulePullLatest,
+    onReconnect: schedulePullLatest,
   });
+  if (sysEmailScroll.value?.latestEmail) schedulePullLatest()
 })
 
-onBeforeUnmount(() => {
+onDeactivated(() => {
+  viewVersion++
+  waitingForList = false
   if (pullTimer) {
     window.clearTimeout(pullTimer)
     pullTimer = null
@@ -143,13 +161,42 @@ function closedClear() {
 watch(
   () => allEmailStore.searchParams,
   () => {
-    sysEmailScroll.value.refreshList?.()
+    viewVersion++
+    sysEmailScroll.value?.refreshList?.()
   },
   {deep: true}
 )
 
+watch(() => Boolean(sysEmailScroll.value?.latestEmail), ready => {
+  if (ready && waitingForList) schedulePullLatest()
+})
+
 function openBathDelete() {
   showBathDelete.value = true
+}
+
+function openBatchShare() {
+  const selected = sysEmailScroll.value.getSelectedMails?.() || []
+  const addresses = Array.from(new Set(selected
+      .map(email => email.type === 1 ? email.sendEmail : email.toEmail)
+      .map(address => String(address || '').trim().toLowerCase())
+      .filter(Boolean)))
+
+  if (!addresses.length) {
+    ElMessage({
+      message: t('selectEmailToShare'),
+      type: 'warning',
+      plain: true
+    })
+    return
+  }
+
+  shareAddresses.value = addresses
+  shareShow.value = true
+}
+
+function selectionChange(rows) {
+  selectedEmailCount.value = rows.length
 }
 
 function batchDelete() {
@@ -203,6 +250,7 @@ function rightSearch(type, value) {
 function jumpContent(email) {
   emailStore.contentData.email = emailStore.toContentEmail(email)
   emailStore.contentData.delType = 'physics'
+  emailStore.contentData.showDelete = true
   emailStore.contentData.showStar = false
   emailStore.contentData.showReply = false
   router.push({name: 'content', params: {mailbox: 'all-mail'}})
@@ -226,6 +274,7 @@ function getEmailList(emailId, size) {
 
 // 短时间多条推送合并成一次补拉。
 function schedulePullLatest() {
+  if (router.currentRoute.value.name !== 'all-email' || !isAutoRefreshEnabled(settingStore.settings.autoRefresh)) return
   if (pullTimer) {
     window.clearTimeout(pullTimer)
   }
@@ -237,42 +286,39 @@ function schedulePullLatest() {
 
 // 按当前列表最新 id 拉取之后的新邮件并插入。
 async function pullLatest() {
-  const latestId = sysEmailScroll.value.latestEmail?.emailId
-
-  if (!latestId && latestId !== 0) {
-    return
-  }
-
-  if (sysEmailScroll.value.firstLoad) {
-    return
-  }
-
   const search = allEmailStore.searchParams
-  if (search.text || search.startDate || search.endDate || (search.status && search.status !== 'all' && search.status !== 'receive')) {
+  if (router.currentRoute.value.name !== 'all-email' || !isAutoRefreshEnabled(settingStore.settings.autoRefresh)
+      || search.text || search.startDate || search.endDate || (search.status && search.status !== 'all' && search.status !== 'receive')) {
     return
   }
+
+  const latestId = sysEmailScroll.value?.latestEmail?.emailId
+  if (latestId == null) {
+    waitingForList = true
+    return
+  }
+  waitingForList = false
+  const version = viewVersion
+  const curTimeSort = params.timeSort
+  const isCurrent = () => viewVersion === version && router.currentRoute.value.name === 'all-email'
+      && search === allEmailStore.searchParams && curTimeSort === params.timeSort && sysEmailScroll.value?.latestEmail != null
+      && isAutoRefreshEnabled(settingStore.settings.autoRefresh)
 
   try {
-    const curTimeSort = params.timeSort
-    const curStatus = search.status
     const list = await allEmailLatest(latestId)
-
-    if (list.length === 0) {
-      return
-    }
-
-    if (params.timeSort !== curTimeSort || allEmailStore.searchParams.status !== curStatus) {
+    if (!isCurrent()) return
+    if (list.length >= 50) {
+      await sysEmailScroll.value.refreshList()
       return
     }
 
     emailStore.applyFullList(list)
-
-    for (let email of list) {
-      sysEmailScroll.value.addItem(email)
-      await sleep(50)
+    for (const email of list.reverse()) {
+      if (!isCurrent()) return
+      if (sysEmailScroll.value.addItem(email)) await sleep(50)
     }
   } catch (e) {
-    if (e.code === 401 || e.code === 403) {
+    if (isCurrent() && (e.code === 401 || e.code === 403)) {
       settingStore.settings.autoRefresh = 1;
       allEmailWs.sync();
     }

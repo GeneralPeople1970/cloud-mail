@@ -1,5 +1,5 @@
 import { canWatchAllEmail, getWsUser, hasValidWsOrigin } from './auth';
-import { ALL_EMAIL_HUB } from './notify';
+import { ALL_EMAIL_HUB, getMailHub } from './notify';
 import constant from '../const/constant';
 
 // 鉴权失败用 WebSocket 关闭码 4401，前端可据此停止重连（浏览器读不到握手阶段的 HTTP 401）。
@@ -31,7 +31,7 @@ export async function handleWsUpgrade(request, env) {
 	}
 
 	const hubName = scope === 'all-email' ? ALL_EMAIL_HUB : String(user.userId);
-	const stub = env.ws.getByName(hubName);
+	const stub = getMailHub(env, hubName);
 	return stub.fetch(new Request('https://mail-ws/connect', request));
 }
 

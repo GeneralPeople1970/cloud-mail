@@ -120,7 +120,6 @@ jobs:
           sed -i "s|\${CUSTOM_DOMAIN}|${CUSTOM_DOMAIN}|g" "$CONFIG_FILE"
           sed -i "s|\"\${DOMAIN}\"|${DOMAIN}|g" "$CONFIG_FILE"
           sed -i "s|\${ADMIN}|${ADMIN}|g" "$CONFIG_FILE"
-          sed -i "s|\${PASSWORD}|${PASSWORD}|g" "$CONFIG_FILE"
           sed -i "s|\${JWT_SECRET}|${JWT_SECRET}|g" "$CONFIG_FILE"
           sed -i "s|\${R2_BUCKET_NAME}|${R2_BUCKET_NAME}|g" "$CONFIG_FILE"
           sed -i "s|\${PROJECT_LINK}|${PROJECT_LINK}|g" "$CONFIG_FILE"
@@ -129,6 +128,14 @@ jobs:
           sed -i "s|\${LINUXDO_CLIENT_ID}|${LINUXDO_CLIENT_ID}|g" "$CONFIG_FILE"
           sed -i "s|\${LINUXDO_CLIENT_SECRET}|${LINUXDO_CLIENT_SECRET}|g" "$CONFIG_FILE"
           sed -i "s|\${LINUXDO_CALLBACK_URL}|${LINUXDO_CALLBACK_URL}|g" "$CONFIG_FILE"
+
+          node --input-type=module - "$CONFIG_FILE" <<'JS'
+          import { readFileSync, writeFileSync } from 'node:fs';
+          const path = process.argv[2];
+          const config = readFileSync(path, 'utf8');
+          const password = JSON.stringify(process.env.PASSWORD || '').replace(/\u007f/g, '\\u007f');
+          writeFileSync(path, config.replace('"${PASSWORD}"', () => password));
+          JS
           
           echo "✅ Environment setup completed."
 

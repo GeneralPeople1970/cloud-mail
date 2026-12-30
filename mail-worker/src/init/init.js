@@ -10,44 +10,159 @@ const dbInit = {
 			return c.text('❌ JWT secret mismatch');
 		}
 
-		await this.intDB(c);
-		await this.v2_3DB(c);
-		await this.v2_4DB(c);
-		await this.v2_5DB(c);
-		await this.v2_6DB(c);
-		await this.v2_7DB(c);
-		await this.v2_8DB(c);
-		await this.v3_0DB(c);
-		await this.v3_1DB(c);
-		await this.v3_2DB(c);
-		await this.v3_3DB(c);
-		await this.v3_4DB(c);
-		await this.v3_5DB(c);
-		await this.v3_6DB(c);
-		await userService.initAdmin(c);
-		await settingService.refresh(c);
-		return c.text('success');
+		try {
+			const backup = await c.env.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'email_share_link_v3_4_old'").first();
+			if (backup) {
+				return c.text('Interrupted share migration: email_share_link_v3_4_old exists. Back up and reconcile the share tables before retrying.', 409);
+			}
+			await this.intDB(c);
+			await this.v2_3DB(c);
+			await this.v2_4DB(c);
+			await this.v2_5DB(c);
+			await this.v2_6DB(c);
+			await this.v2_7DB(c);
+			await this.v2_8DB(c);
+			await this.v3_0DB(c);
+			await this.v3_1DB(c);
+			await this.v3_2DB(c);
+			await this.v3_3DB(c);
+			await this.v3_4DB(c);
+			await this.v3_5DB(c);
+			await this.v3_6DB(c);
+			// fork 专属迁移使用 forkVxDB 命名，避免与上游的 vX_YDB 版本号重名被覆盖
+			await this.forkV1DB(c);
+			await this.forkV2DB(c);
+			await this.forkV3DB(c);
+			await userService.initAdmin(c);
+			await settingService.refresh(c);
+			return c.text('success');
+		} catch (error) {
+			console.error('Database initialization failed:', error);
+			return c.text('Database initialization failed. Check the Worker logs before retrying.', 500);
+		}
+	},
+	async forkV3DB(c) {
+		const { db } = c.env;
+		await this.addColumnIfMissing(c, 'role', 'random_email_count', `ALTER TABLE role ADD COLUMN random_email_count INTEGER NOT NULL DEFAULT 0;`);
+		await db.batch([
+			db.prepare(`UPDATE email_share_link SET share_address = account_email WHERE share_address = '';`),
+			db.prepare(`
+				CREATE TABLE IF NOT EXISTS email_share_visit (
+					visit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+					share_link_id INTEGER NOT NULL,
+					ip TEXT NOT NULL,
+					last_count_time DATETIME DEFAULT CURRENT_TIMESTAMP
+				)
+			`),
+			db.prepare(`CREATE INDEX IF NOT EXISTS idx_email_share_visit_link_ip ON email_share_visit(share_link_id, ip);`),
+			db.prepare(`
+				CREATE TABLE IF NOT EXISTS random_email_record (
+					record_id INTEGER PRIMARY KEY AUTOINCREMENT,
+					user_id INTEGER NOT NULL,
+					address TEXT NOT NULL,
+					create_time DATETIME DEFAULT CURRENT_TIMESTAMP
+				)
+			`),
+			db.prepare(`CREATE UNIQUE INDEX IF NOT EXISTS idx_random_email_record_user_address ON random_email_record(user_id, address);`),
+			db.prepare(`CREATE INDEX IF NOT EXISTS idx_random_email_record_user ON random_email_record(user_id);`),
+		]);
+	},
+
+	async forkV2DB(c) {
+		const { db } = c.env;
+		const { results: columns } = await db.prepare(`SELECT name, "notnull" FROM pragma_table_info('email_share_link')`).all();
+		const rebuild = columns.some(column => column.name === 'account_id' && Number(column.notnull) === 1);
+		const statements = [];
+		if (columns.length) {
+			const additions = {
+				share_address: "TEXT NOT NULL DEFAULT ''",
+				source_type: "TEXT NOT NULL DEFAULT 'account'",
+				open_count: 'INTEGER NOT NULL DEFAULT 0',
+			};
+			for (const [name, definition] of Object.entries(additions)) {
+				if (!columns.some(column => column.name === name)) {
+					statements.push(db.prepare(`ALTER TABLE email_share_link ADD COLUMN ${name} ${definition}`));
+				}
+			}
+		}
+		if (rebuild) {
+			statements.push(db.prepare('ALTER TABLE email_share_link RENAME TO email_share_link_v3_4_old'));
+		}
+		statements.push(db.prepare(`
+			CREATE TABLE IF NOT EXISTS email_share_link (
+				share_link_id INTEGER PRIMARY KEY AUTOINCREMENT,
+				account_id INTEGER,
+				account_email TEXT NOT NULL,
+				share_address TEXT NOT NULL DEFAULT '',
+				owner_user_id INTEGER NOT NULL,
+				created_by_user_id INTEGER NOT NULL,
+				link_type TEXT NOT NULL,
+				source_type TEXT NOT NULL DEFAULT 'account',
+				token_hash TEXT NOT NULL,
+				expire_time DATETIME,
+				status INTEGER NOT NULL DEFAULT 0,
+				open_count INTEGER NOT NULL DEFAULT 0,
+				create_time DATETIME DEFAULT CURRENT_TIMESTAMP,
+				update_time DATETIME DEFAULT CURRENT_TIMESTAMP
+			)
+		`));
+		if (rebuild) {
+			statements.push(
+				db.prepare(`INSERT INTO email_share_link (
+					share_link_id, account_id, account_email, share_address, owner_user_id, created_by_user_id,
+					link_type, source_type, token_hash, expire_time, status, open_count, create_time, update_time
+				) SELECT share_link_id, account_id, account_email, CASE WHEN share_address = '' THEN account_email ELSE share_address END,
+					owner_user_id, created_by_user_id, link_type, source_type, token_hash, expire_time, status, open_count, create_time, update_time
+				FROM email_share_link_v3_4_old`),
+				db.prepare('DROP TABLE email_share_link_v3_4_old'),
+			);
+		}
+		statements.push(
+			db.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_email_share_account_type ON email_share_link(account_id, link_type)'),
+			db.prepare('CREATE UNIQUE INDEX IF NOT EXISTS idx_email_share_token_hash ON email_share_link(token_hash)'),
+			db.prepare('CREATE INDEX IF NOT EXISTS idx_email_share_owner ON email_share_link(owner_user_id, status)'),
+			db.prepare('CREATE INDEX IF NOT EXISTS idx_email_share_address ON email_share_link(share_address, link_type)'),
+		);
+		await db.batch(statements);
+	},
+
+	async forkV1DB(c) {
+		await this.addColumnIfMissing(c, 'setting', 'random_email_subdomains', `ALTER TABLE setting ADD COLUMN random_email_subdomains TEXT NOT NULL DEFAULT '';`);
+		await this.addColumnIfMissing(c, 'setting', 'random_email_length', `ALTER TABLE setting ADD COLUMN random_email_length INTEGER NOT NULL DEFAULT 10;`);
+		await this.addColumnIfMissing(c, 'setting', 'random_email_mode', `ALTER TABLE setting ADD COLUMN random_email_mode TEXT NOT NULL DEFAULT 'letters,numbers';`);
+		await this.addColumnIfMissing(c, 'setting', 'random_email_domain_source', `ALTER TABLE setting ADD COLUMN random_email_domain_source TEXT NOT NULL DEFAULT 'cloudflare';`);
+		await this.addColumnIfMissing(c, 'setting', 'random_email_domain_list', `ALTER TABLE setting ADD COLUMN random_email_domain_list TEXT NOT NULL DEFAULT '';`);
+		await this.addColumnIfMissing(c, 'setting', 'debug', `ALTER TABLE setting ADD COLUMN debug INTEGER NOT NULL DEFAULT 0;`);
+		await this.addColumnIfMissing(c, 'setting', 'auth_domain_source', `ALTER TABLE setting ADD COLUMN auth_domain_source TEXT NOT NULL DEFAULT 'cloudflare';`);
+		await this.addColumnIfMissing(c, 'setting', 'auth_domain_list', `ALTER TABLE setting ADD COLUMN auth_domain_list TEXT NOT NULL DEFAULT '';`);
+		await this.addColumnIfMissing(c, 'setting', 'sidebar_menu_config', `ALTER TABLE setting ADD COLUMN sidebar_menu_config TEXT NOT NULL DEFAULT '';`);
+	},
+
+	async addColumnIfMissing(c, table, column, sql) {
+		if (!/^[a-z_]+$/.test(table) || !/^[a-z_]+$/.test(column)) {
+			throw new Error('Invalid table or column name');
+		}
+		const lookup = c.env.db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ? LIMIT 1`).bind(column);
+		if (await lookup.first()) {
+			return;
+		}
+
+		try {
+			await c.env.db.prepare(sql).run();
+		} catch (error) {
+			if (!await lookup.first()) throw error;
+		}
 	},
 
 	async v3_6DB(c) {
-		try {
-			// 保留当前的 1（关闭）和 2（开启），只转换旧版的关闭值和刷新间隔。
-			await c.env.db.prepare(`
-				UPDATE setting SET auto_refresh = CASE WHEN auto_refresh = 0 THEN 1 ELSE 2 END
-				WHERE auto_refresh NOT IN (1, 2)
-			`).run();
-		} catch (e) {
-			console.warn(`sql skip:${e.message}`);
-		}
+		// 保留当前的 1（关闭）和 2（开启），只转换旧版的关闭值和刷新间隔。
+		await c.env.db.prepare(`
+			UPDATE setting SET auto_refresh = CASE WHEN auto_refresh = 0 THEN 1 ELSE 2 END
+			WHERE auto_refresh NOT IN (1, 2)
+		`).run();
 
-		try {
-			await c.env.db.batch([
-				c.env.db.prepare(`ALTER TABLE setting ADD COLUMN login_verify INTEGER NOT NULL DEFAULT 1`),
-				c.env.db.prepare(`ALTER TABLE setting ADD COLUMN login_verify_count INTEGER NOT NULL DEFAULT 1`)
-			]);
-		} catch (e) {
-			console.warn(`sql skip:${e.message}`);
-		}
+		await this.addColumnIfMissing(c, 'setting', 'login_verify', `ALTER TABLE setting ADD COLUMN login_verify INTEGER NOT NULL DEFAULT 1`);
+		await this.addColumnIfMissing(c, 'setting', 'login_verify_count', `ALTER TABLE setting ADD COLUMN login_verify_count INTEGER NOT NULL DEFAULT 1`);
 	},
 
 	async v3_5DB(c) {
@@ -137,6 +252,7 @@ const dbInit = {
 		} catch (e) {
 			console.warn(`sql skip:${e.message}`);
 		}
+		await this.addColumnIfMissing(c, 'setting', 'login_darken_factor', `ALTER TABLE setting ADD COLUMN login_darken_factor INTEGER NOT NULL DEFAULT 0;`);
 	},
 
 

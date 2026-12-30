@@ -1,11 +1,12 @@
-name = "cloud-mail"
+name = "email"
 main = "src/index.js"
 compatibility_date = "2025-06-04"
 keep_vars = true
 
 [observability]
-enabled = true
+enabled = false
 
+# Workers Builds 通过 pnpm run deploy:builds 注入 D1/KV 绑定，见 ../docs/WORKERS_BUILDS.md。
 #[[d1_databases]]
 #binding = "db"			# D1 binding name; do not change
 #database_name = ""		# D1 database name
@@ -32,10 +33,10 @@ binding = "ai"
 binding = "assets"		# Assets binding name; do not change
 directory = "./dist"	# Built Vue assets directory, default dist
 not_found_handling = "single-page-application"
-run_worker_first = true
+run_worker_first = [ "/api/*", "/oss/*", "/static/*", "/attachments/*", "/proxy", "/realtime" ]
 
 [triggers]
-crons = ["0 * * * *"]	# Hourly cron; resetDaySendCount only runs at UTC 0
+crons = ["*/30 * * * *", "0 * * * *"]	#每30分钟刷新分析缓存；每小时执行维护任务，clearRecord/resetDaySendCount 仅在 UTC 0 点生效
 
 [[durable_objects.bindings]]
 name = "ws"

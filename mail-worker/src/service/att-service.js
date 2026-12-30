@@ -41,7 +41,12 @@ const attService = {
 	},
 
 	list(c, params, userId) {
-		const { emailId } = params;
+		let { emailId } = params;
+		emailId = Number(emailId);
+
+		if (!emailId || isNaN(emailId)) {
+			return [];
+		}
 
 		return orm(c).select().from(att).where(
 			and(
@@ -56,6 +61,8 @@ const attService = {
 	async toImageUrlHtml(c, content) {
 
 		const { r2Domain } = await settingService.query(c);
+		const ossDomain = domainUtils.toOssDomain(r2Domain);
+		const requestOrigin = c.req?.url ? new URL(c.req.url).origin : '';
 
 		const { document } = parseHTML(content);
 
@@ -87,32 +94,22 @@ const attService = {
 				imageDataList.push(attData);
 			}
 
-			// TinyMCE 可能把路径收成 ../attachments 或 /attachments
 			const proxyUrl = proxyService.fromProxyPath(src);
 			if (proxyUrl) {
 				img.setAttribute('src', proxyUrl);
 			}
 
-			const attKey = this.fromAttSrc(src);
-			const ossDomain = domainUtils.toOssDomain(r2Domain);
-			const fromOss = ossDomain && src && src.startsWith(ossDomain);
+			const attachmentKey = !proxyUrl && this.fromAttSrc(src, ossDomain, requestOrigin);
 
 			//邮件正文站内图片转cid附件
-			if (fromOss || attKey) {
+			if (attachmentKey) {
 
 				const cid = uuidv4().replace(/-/g, '')
 				img.setAttribute('src', 'cid:' + cid);
 
 				const attData = {};
 
-				if (fromOss) {
-					attData.key = src.replace(ossDomain + '/','');
-				}
-
-				if (attKey) {
-					attData.key = attKey;
-				}
-
+				attData.key = attachmentKey;
 				attData.contentId = cid;
 				attData.type = attConst.type.EMBED;
 				imageDataList.push(attData);
@@ -294,16 +291,18 @@ const attService = {
 	},
 
 	// attachments/、/attachments/、../attachments/ 都收成存储 key。
-	fromAttSrc(src) {
+	fromAttSrc(src, ossDomain, requestOrigin) {
 		if (!src) {
 			return null;
 		}
-		const marker = 'attachments/';
-		const idx = String(src).indexOf(marker);
-		if (idx === -1) {
-			return null;
+		const path = src.split(/[?#]/, 1)[0];
+		if (ossDomain && path.startsWith(ossDomain + '/')) {
+			return path.slice(ossDomain.length + 1) || null;
 		}
-		return String(src).slice(idx);
+		const key = requestOrigin && path.startsWith(requestOrigin + '/')
+			? path.slice(requestOrigin.length + 1)
+			: path.replace(/^(?:\.{1,2}\/)+|^\//, '');
+		return key.startsWith(constant.ATTACHMENT_PREFIX) ? key : null;
 	}
 };
 

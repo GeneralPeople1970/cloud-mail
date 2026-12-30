@@ -30,6 +30,7 @@ const emailStore = useEmailStore();
 function jumpContent(email) {
   emailStore.contentData.email = emailStore.toContentEmail(email)
   emailStore.contentData.delType = 'logic'
+  emailStore.contentData.showDelete = true
   emailStore.contentData.showStar = true
   emailStore.contentData.showReply = true
   router.push({name: 'content', params: {mailbox: 'starred'}})

@@ -23,7 +23,7 @@ import {useSettingStore} from "@/store/setting.js";
 import emailScroll from "@/components/email-scroll/index.vue"
 import {emailList, emailDelete, emailLatest, emailRead} from "@/request/email.js";
 import {starAdd, starCancel} from "@/request/star.js";
-import {defineOptions, onBeforeUnmount, onMounted, ref, watch} from "vue";
+import {defineOptions, onActivated, onDeactivated, ref, watch} from "vue";
 import {sleep} from "@/utils/time-utils.js";
 import router from "@/router/index.js";
 import {
@@ -39,20 +39,24 @@ const emailStore = useEmailStore();
 const accountStore = useAccountStore();
 const settingStore = useSettingStore();
 const scroll = ref({})
-const existIds = new Set();
 let pullTimer = null
+let waitingForList = false
+let viewVersion = 0
 
-onMounted(() => {
+onActivated(() => {
   emailStore.emailScroll = scroll;
   // 收件箱实时：推送或重连后再拉 emailLatest，不按间隔轮询
   inboxWs.start({
     isEnabled: () => isAutoRefreshEnabled(settingStore.settings.autoRefresh),
     onMessage: onWsMessage,
-    onReconnect: () => schedulePullLatest(),
+    onReconnect: schedulePullLatest,
   });
+  if (scroll.value?.latestEmail) schedulePullLatest()
 })
 
-onBeforeUnmount(() => {
+onDeactivated(() => {
+  viewVersion++
+  waitingForList = false
   if (pullTimer) {
     window.clearTimeout(pullTimer)
     pullTimer = null
@@ -60,17 +64,18 @@ onBeforeUnmount(() => {
   inboxWs.stop()
 })
 
-watch(() => accountStore.currentAccountId, () => {
-  scroll.value.refreshList();
-})
-
 watch(
-  () => emailStore.searchParams,
+  [() => accountStore.currentAccountId, getAllReceive, () => emailStore.searchParams],
   () => {
-    scroll.value.refreshList()
+    viewVersion++
+    scroll.value?.refreshList?.()
   },
   {deep: true}
 )
+
+watch(() => Boolean(scroll.value?.latestEmail), ready => {
+  if (ready && waitingForList) schedulePullLatest()
+})
 
 watch(() => settingStore.settings.autoRefresh, () => {
   inboxWs.sync()
@@ -83,6 +88,7 @@ function onRefreshSuccess() {
 function jumpContent(email) {
   emailStore.contentData.email = emailStore.toContentEmail(email)
   emailStore.contentData.delType = 'logic'
+  emailStore.contentData.showDelete = true
   emailStore.contentData.showUnread = true
   emailStore.contentData.showStar = true
   emailStore.contentData.showReply = true
@@ -91,7 +97,7 @@ function jumpContent(email) {
 
 // 推送到达：非「全部收取」时忽略其它账号的信。
 function onWsMessage(event) {
-  const allReceive = accountStore.currentAccount.allReceive
+  const allReceive = getAllReceive()
   if (!allReceive && event?.accountId != null && Number(event.accountId) !== Number(accountStore.currentAccountId)) {
     return
   }
@@ -100,6 +106,7 @@ function onWsMessage(event) {
 
 // 短时间多条推送合并成一次补拉。
 function schedulePullLatest() {
+  if (router.currentRoute.value.name !== 'email' || !isAutoRefreshEnabled(settingStore.settings.autoRefresh)) return
   if (pullTimer) {
     window.clearTimeout(pullTimer)
   }
@@ -112,50 +119,43 @@ function schedulePullLatest() {
 // 按当前列表最新 id 拉取之后的新邮件并插入。
 async function pullLatest() {
   const searchParams = emailStore.searchParams
-  if (searchParams.text || searchParams.startDate || searchParams.endDate) {
+  if (router.currentRoute.value.name !== 'email' || !isAutoRefreshEnabled(settingStore.settings.autoRefresh)
+      || searchParams.text || searchParams.startDate || searchParams.endDate) {
     return
   }
 
-  if (scroll.value.firstLoad) {
-    return
-  }
-
-  const latestId = scroll.value.latestEmail?.emailId
+  const cursor = scroll.value?.latestEmail
   const accountId = accountStore.currentAccountId
-  const allReceive = scroll.value.latestEmail?.allReceive
+  const allReceive = getAllReceive()
 
-  if (accountId !== scroll.value.latestEmail?.reqAccountId) {
+  if (!cursor || accountId !== cursor.reqAccountId || allReceive !== cursor.allReceive) {
+    waitingForList = true
     return
   }
+  waitingForList = false
+  const version = viewVersion
+  const isCurrent = () => viewVersion === version && router.currentRoute.value.name === 'email'
+      && accountId === accountStore.currentAccountId && allReceive === getAllReceive()
+      && searchParams === emailStore.searchParams && scroll.value?.latestEmail != null
+      && isAutoRefreshEnabled(settingStore.settings.autoRefresh)
 
   try {
-    const list = await emailLatest(latestId, accountId, allReceive);
-
-    if (accountId !== accountStore.currentAccountId || allReceive !== accountStore.currentAccount.allReceive) {
+    const list = await emailLatest(cursor.emailId, accountId, allReceive);
+    if (!isCurrent()) return
+    if (list.length >= 50) {
+      await scroll.value.refreshList()
       return
     }
 
-    if (list.length > 0) {
-      emailStore.applyFullList(list)
-
-      for (let email of list) {
-
-        email.reqAccountId = accountId;
-        email.allReceive = allReceive;
-
-        if (!existIds.has(email.emailId)) {
-
-          existIds.add(email.emailId)
-          scroll.value.addItem(email)
-
-          await sleep(50)
-        }
-
-      }
-
+    emailStore.applyFullList(list)
+    for (const email of list.reverse()) {
+      if (!isCurrent()) return
+      email.reqAccountId = accountId
+      email.allReceive = allReceive
+      if (scroll.value.addItem(email)) await sleep(50)
     }
   } catch (e) {
-    if (e.code === 401 || e.code === 403) {
+    if (isCurrent() && (e.code === 401 || e.code === 403)) {
       settingStore.settings.autoRefresh = 1;
       inboxWs.sync();
     }
@@ -173,9 +173,10 @@ function cancelStar(email) {
 
 function getEmailList(emailId, size) {
   const accountId =  accountStore.currentAccountId;
-  const allReceive = accountStore.currentAccount.allReceive;
+  const allReceive = getAllReceive();
+  const search = emailStore.searchParams
   return emailStore.fetchList(full =>
-    emailList(accountId, allReceive, emailId, 0, size, 0, full, emailStore.searchParams)
+    emailList(accountId, allReceive, emailId, 0, size, 0, full, search)
   ).then(data => {
     data.latestEmail.reqAccountId = accountId;
     data.latestEmail.allReceive = allReceive;
@@ -183,9 +184,14 @@ function getEmailList(emailId, size) {
   })
 }
 
+function getAllReceive() {
+  return Number(accountStore.currentAccount?.allReceive || 0)
+}
+
 </script>
 <style>
 .icon {
   cursor: pointer;
 }
+
 </style>

@@ -22,7 +22,7 @@ const routes = [
                 }
             },
             {
-                path: '/:mailbox(inbox|starred|sent|all-mail)/messages',
+                path: '/:mailbox(inbox|starred|sent|all-mail|random-email|expired-email)/messages',
                 name: 'content',
                 component: () => import('@/views/content/index.vue'),
                 meta: {
@@ -51,6 +51,46 @@ const routes = [
                     menu: true
                 }
             },
+            {
+                path: '/random-email',
+                name: 'random-email',
+                component: () => import('@/views/random-email/index.vue'),
+                meta: {
+                    title: 'randomEmail',
+                    name: 'random-email',
+                    menu: true
+                }
+            },
+            {
+                path: '/shared-email',
+                name: 'shared-email',
+                component: () => import('@/views/shared-email/index.vue'),
+                meta: {
+                    title: 'sharedEmail',
+                    name: 'shared-email',
+                    menu: true
+                }
+            },
+            {
+                path: '/expired-email',
+                name: 'expired-email',
+                component: () => import('@/views/expired-email/index.vue'),
+                meta: {
+                    title: 'expiredEmail',
+                    name: 'expired-email',
+                    menu: true
+                }
+            },
+            {
+                path: '/debug',
+                name: 'debug',
+                component: () => import('@/views/debug/index.vue'),
+                meta: {
+                    title: 'debug',
+                    name: 'debug',
+                    menu: true
+                }
+            },
         ]
 
     },
@@ -62,6 +102,11 @@ const routes = [
         path: '/login',
         name: 'login',
         component: () => import('@/views/login/index.vue')
+    },
+    {
+        path: '/share/:token',
+        name: 'share',
+        component: () => import('@/views/share/index.vue')
     },
     {
         path: '/test',
@@ -104,7 +149,7 @@ router.beforeEach((to, from, next) => {
 
     const token = localStorage.getItem('token')
 
-    if (!token && !to.path.startsWith('/login')) {
+    if (!token && !to.path.startsWith('/login') && to.name !== 'share') {
         return next({name: 'login'})
     }
 

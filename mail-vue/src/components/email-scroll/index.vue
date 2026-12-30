@@ -2,6 +2,7 @@
   <div class="email-container">
     <div class="header-actions">
       <el-checkbox
+          v-if="showCheckbox"
           v-model="checkAll"
           :indeterminate="isIndeterminate"
           :disabled="!emailList.length || loading"
@@ -12,8 +13,9 @@
 
         <Icon class="icon reload" icon="ion:reload" width="18" height="18" @click="refresh"/>
         <slot name="first"></slot>
+        <slot name="afterReload"></slot>
         <Icon v-perm="'email:delete'" class="icon delete" icon="uiw:delete" width="16" height="16"
-              v-if="getSelectedMailsIds().length > 0"
+              v-if="allowDelete && getSelectedMailsIds().length > 0"
               @click="handleDelete"/>
         <Icon v-perm="'email:delete'" class="icon delete" icon="fluent:mail-read-20-regular" width="21" height="21"
               v-if="getSelectedMailsIds().length > 0 && showUnread"
@@ -45,10 +47,11 @@
                  :key="item.emailId"
                  @contextmenu="handleContextmenu($event, item)"
             >
-              <el-checkbox :class=" props.type === 'all-email' ? 'all-email-checkbox' : 'checkbox'"
+              <el-checkbox v-if="showCheckbox" :class=" props.type === 'all-email' ? 'all-email-checkbox' : 'checkbox'"
                            v-model="item.checked"
                            :disabled="!item.checked && isSelectMax"
                            @click.stop></el-checkbox>
+              <div v-else class="checkbox-placeholder"></div>
               <div @click.stop="starChange(item)" class="pc-star" v-if="showStar">
                 <Icon v-if="item.isStar" icon="fluent-color:star-16" width="20" height="20"/>
                 <Icon v-else icon="solar:star-line-duotone" width="18" height="18"/>
@@ -220,7 +223,7 @@
               </div>
             </template>
           </el-dropdown-item>
-          <el-dropdown-item @click="rightDelete(rightClickEmail.emailId)">
+          <el-dropdown-item v-if="allowDelete" @click="rightDelete(rightClickEmail.emailId)">
             <template #default>
               <div class="right-dropdown-item">
                 <Icon icon="uiw:delete" width="16" height="20" style="margin-left: 1px;margin-right: 3px" />
@@ -247,6 +250,7 @@ import {useI18n} from "vue-i18n";
 import {EmailUnreadEnum} from "@/enums/email-enum.js";
 import { UseVirtualList } from '@vueuse/components'
 import { useScroll } from '@vueuse/core'
+import { emailHtmlToText } from '@/utils/email-html.js'
 
 const props = defineProps({
   getEmailList: Function,
@@ -284,6 +288,14 @@ const props = defineProps({
     type: Boolean,
     default: true
   },
+  allowDelete: {
+    type: Boolean,
+    default: true
+  },
+  showCheckbox: {
+    type: Boolean,
+    default: true
+  },
   type: {
     type: String,
     default: 'email'
@@ -302,8 +314,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['jump', 'refresh-before', 'refresh-success', 'delete-draft', 'right-search'])
-
+const emit = defineEmits(['jump', 'refresh-before', 'refresh-success', 'delete-draft', 'right-search', 'selection-change'])
 const {t} = useI18n()
 const settingStore = useSettingStore()
 const uiStore = useUiStore();
@@ -324,6 +335,7 @@ const scrollbarRef = ref(null)
 // iPad can report a Mac platform when requesting desktop websites.
 const isMacOS = /Mac/.test(navigator.platform) && navigator.maxTouchPoints <= 1
 let reqLock = false
+let listRequestId = 0
 let isMobile = ref(innerWidth < 1367)
 let skeletonRows = 0
 const timePaddingRight = ref('');
@@ -358,6 +370,7 @@ defineExpose({
   deleteEmail,
   addItem,
   handleList,
+  getSelectedMails,
   emailList,
   firstLoad,
   latestEmail,
@@ -381,6 +394,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  listRequestId++
   clearInterval(timer)
 })
 
@@ -458,13 +472,7 @@ watch(() => arrivedState.bottom, (isBottom) => {
 
 watch(
     () => emailList.map(item => item.checked),
-    () => {
-      checkedEmailCount.value = emailList.length
-      if (emailList.length > 0) {
-        updateCheckStatus();
-      }
-    },
-    {deep: true}
+    updateCheckStatus
 );
 
 
@@ -570,6 +578,37 @@ function getSkeletonRows() {
 const accountShow = computed(() => {
   return uiStore.accountShow && settingStore.settings.manyEmail === 0
 })
+
+const INVISIBLE_CHAR_RE = new RegExp(
+    '[' + [0x200b, 0x200c, 0x200d, 0x200e, 0x200f, 0xfeff, 0x034f, 0x00a0, 0x3000, 0x00ad]
+        .map(code => String.fromCharCode(code)).join('') + ']',
+    'g'
+)
+
+/*
+ * 上游列表接口已在服务端生成 text 摘要（brief 列）。
+ * 但 fork 自有的列表接口（随机邮箱 / 过期邮件）返回完整邮件行，
+ * 纯 HTML 邮件的 text 为空，这里按需在前端兜底生成预览文本。
+ */
+function listPreview(email) {
+
+  if (email.text) {
+    return cleanSpace(email.text)
+  }
+
+  if (!email.content) {
+    return ''
+  }
+
+  return cleanSpace(emailHtmlToText(email.content))
+}
+
+function cleanSpace(text) {
+  return text
+      .replace(INVISIBLE_CHAR_RE, '')   // 移除零宽/不可见空白字符
+      .replace(/\s+/g, ' ')             // 多空白合并成一个空格
+      .trim();
+}
 
 function starChange(email) {
 
@@ -720,6 +759,7 @@ function addItem(email) {
     return false;
   }
 
+  email.previewText = listPreview(email)
   email.formatCreateTime = fromNow(email.formatCreateTime);
 
   if (props.timeSort) {
@@ -771,12 +811,15 @@ function handleCheckAllChange(val) {
   } else {
     emailList.forEach(item => item.checked = false);
   }
-  isIndeterminate.value = false;
 }
 
 // 获取选中的邮件列表id
 function getSelectedMailsIds() {
   return emailList.filter(item => item.checked).map(item => item.emailId);
+}
+
+function getSelectedMails() {
+  return emailList.filter(item => item.checked);
 }
 
 function getSelectedDraftsIds() {
@@ -789,6 +832,11 @@ function updateCheckStatus() {
   const atMax = checkedCount >= MAX_SELECT_COUNT;
   checkAll.value = emailList.length > 0 && (checkedCount === emailList.length || atMax);
   isIndeterminate.value = checkedCount > 0 && !checkAll.value;
+  emitSelectionChange();
+}
+
+function emitSelectionChange() {
+  emit('selection-change', getSelectedMails());
 }
 
 function toggleRowChecked(email) {
@@ -812,7 +860,7 @@ function jumpDetails(email) {
     }
   }
 
-  if (checkedEmailCount.value > 0) {
+  if (props.showCheckbox && checkedEmailCount.value > 0) {
     toggleRowChecked(email)
     return
   }
@@ -823,21 +871,17 @@ function jumpDetails(email) {
 
 function getEmailList(refresh = false) {
 
-  if (reqLock) return Promise.resolve(false);
+  if (!refresh && (reqLock || loading.value || noLoading.value)) return Promise.resolve(false);
 
   let emailId = emailList.length > 0 ? emailList.at(-1).emailId : 0;
 
+  const requestId = ++listRequestId
   reqLock = true
 
-  if (!refresh) {
-
-    if (loading.value || noLoading.value) {
-      reqLock = false
-      return Promise.resolve(false)
-    }
-
-  } else {
+  if (refresh) {
     getSkeletonRows()
+    emailList.length = 0
+    latestEmail.value = null
     emailId = 0
     loading.value = true
     scrollTop = 0
@@ -856,6 +900,7 @@ function getEmailList(refresh = false) {
     if (duration < 300 && !emailId) {
         await sleep(300 - duration)
     }
+    if (requestId !== listRequestId) return false
     firstLoad.value = false
 
     let list = data.list.map(item => ({
@@ -864,11 +909,7 @@ function getEmailList(refresh = false) {
     }));
 
 
-    if (refresh) {
-      emailList.length = 0
-    }
-
-    latestEmail.value = data.latestEmail
+    if (!emailId) latestEmail.value = data.latestEmail
 
     handleList(list);
     emailList.push(...list);
@@ -880,6 +921,7 @@ function getEmailList(refresh = false) {
     total.value = data.total;
     return true;
   }).finally(() => {
+    if (requestId !== listRequestId) return
     loading.value = false
     reqLock = false
   })
@@ -887,6 +929,7 @@ function getEmailList(refresh = false) {
 
 function handleList(list) {
   list.forEach(email => {
+    email.previewText = listPreview(email)
     email.formatCreateTime = fromNow(email.createTime);
     email.test = t('received')
     const statusIconMap = {
@@ -912,7 +955,7 @@ function handleList(list) {
 function applyHighlight(email) {
   email.nameHtml = renderHighlight(email.name);
   email.subjectHtml = renderHighlight(email.subject);
-  email.listHtml = renderHighlight(email.listText || email.text);
+  email.listHtml = renderHighlight(email.listText || email.previewText || email.text);
   email.userEmailHtml = renderHighlight(email.userEmail);
   email.accountEmailHtml = renderHighlight(email.type === 0 ? email.toEmail : email.sendEmail);
 }
@@ -926,17 +969,13 @@ function refresh() {
   if (props.skeleton) {
     scrollbarRef.value.setScrollTop(0)
   }
-  checkAll.value = false;
-  isIndeterminate.value = false;
-  getEmailList(true).then(ok => {
+  refreshList().then(ok => {
     if (ok) emit('refresh-success')
   }).catch(() => {})
 }
 
 function refreshList() {
-  checkAll.value = false;
-  isIndeterminate.value = false;
-  getEmailList(true);
+  return getEmailList(true);
 }
 
 function loadData() {
@@ -1112,6 +1151,11 @@ function renderHighlight(value) {
     padding-left: 15px;
     padding-right: 20px;
     justify-content: center;
+  }
+
+  .checkbox-placeholder {
+    width: 35px;
+    flex-shrink: 0;
   }
 
   .all-email-checkbox {

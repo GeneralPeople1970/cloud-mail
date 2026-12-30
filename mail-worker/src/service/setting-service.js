@@ -1,5 +1,7 @@
 import KvConst from '../const/kv-const';
 import setting from '../entity/setting';
+import user from '../entity/user';
+import role from '../entity/role';
 import orm from '../entity/orm';
 import {settingConst, verifyRecordType} from '../const/entity-const';
 import fileUtils from '../utils/file-utils';
@@ -8,14 +10,34 @@ import constant from '../const/constant';
 import BizError from '../error/biz-error';
 import {t} from '../i18n/i18n'
 import verifyRecordService from './verify-record-service';
-import userContext from '../security/user-context';
+import JwtUtils from '../utils/jwt-utils';
+import {eq} from 'drizzle-orm';
 import domainUtils from '../utils/domain-uitls';
+
+const DEFAULT_SIDEBAR_MENUS = [
+	'inbox',
+	'send',
+	'draft',
+	'star',
+	'random-email',
+	'shared-email',
+	'setting',
+	'analysis',
+	'user',
+	'all-email',
+	'expired-email',
+	'role',
+	'reg-key',
+	'sys-setting',
+];
+const KNOWN_SIDEBAR_MENUS = [...DEFAULT_SIDEBAR_MENUS, 'debug'];
 
 const settingService = {
 
 	async refresh(c) {
 		const settingRow = await orm(c).select().from(setting).get();
 		settingRow.resendTokens = JSON.parse(settingRow.resendTokens);
+		settingRow.randomEmailMode = this.normalizeRandomEmailMode(settingRow.randomEmailMode);
 		settingRow.r2Domain = '';
 		c.set('setting', settingRow);
 		await c.env.kv.put(KvConst.SETTING, JSON.stringify(settingRow));
@@ -60,11 +82,20 @@ const settingService = {
 		}
 
 		setting.projectLink = projectLink;
+		setting.randomEmailSubdomains ??= '';
+		setting.randomEmailLength ??= 10;
+		setting.randomEmailMode = this.normalizeRandomEmailMode(setting.randomEmailMode);
+		setting.randomEmailDomainSource = this.normalizeDomainSource(setting.randomEmailDomainSource);
+		setting.randomEmailDomainList = this.normalizeDomainList(setting.randomEmailDomainList, domainList).join(',');
+		setting.debug ??= 0;
+		setting.authDomainSource = this.normalizeAuthDomainSource(setting.authDomainSource);
+		setting.authDomainList = this.normalizeAuthDomainList(setting.authDomainList, domainList).join(',');
+		setting.sidebarMenuConfig = this.normalizeSidebarMenuConfig(setting.sidebarMenuConfig);
 		setting.loginVerify ??= settingConst.loginVerify.CLOSE;
 		setting.loginVerifyCount ??= 1;
 
 		setting.emailPrefixFilter = setting.emailPrefixFilter.split(",").filter(Boolean);
-		setting.autoRefresh = Number(setting.autoRefresh) === 1 ? 1 : 2; // 1 关闭，2 开启
+		setting.autoRefresh = [0, 1].includes(Number(setting.autoRefresh ?? 2)) ? 1 : 2;
 
 		c.set?.('setting', setting);
 		return setting;
@@ -127,6 +158,49 @@ const settingService = {
 
 		if (Array.isArray(params.aiCodeFilter)) {
 			params.aiCodeFilter = params.aiCodeFilter + '';
+		}
+
+		if (Array.isArray(params.randomEmailSubdomains)) {
+			params.randomEmailSubdomains = params.randomEmailSubdomains + '';
+		}
+
+		if (params.loginDarkenFactor !== undefined) {
+			const factor = Number(params.loginDarkenFactor);
+			params.loginDarkenFactor = Number.isNaN(factor) ? 0 : Math.min(1, Math.max(0, factor));
+		}
+
+		if (params.randomEmailLength !== undefined) {
+			const length = Number(params.randomEmailLength);
+			params.randomEmailLength = Number.isNaN(length) ? 10 : Math.min(32, Math.max(4, length));
+		}
+
+		if (params.randomEmailMode !== undefined) {
+			params.randomEmailMode = this.normalizeRandomEmailMode(params.randomEmailMode);
+		}
+
+		if (params.randomEmailDomainSource !== undefined) {
+			params.randomEmailDomainSource = this.normalizeDomainSource(params.randomEmailDomainSource);
+		}
+
+		if (params.randomEmailDomainList !== undefined) {
+			params.randomEmailDomainList = this.normalizeDomainList(params.randomEmailDomainList, settingData.domainList).join(',');
+		}
+
+		if (params.debug !== undefined) {
+			params.debug = Number(params.debug) === 1 ? 1 : 0;
+		}
+
+		if (params.authDomainSource !== undefined) {
+			params.authDomainSource = this.normalizeAuthDomainSource(params.authDomainSource);
+		}
+
+		if (params.authDomainList !== undefined) {
+			params.authDomainList = this.normalizeAuthDomainList(params.authDomainList, settingData.domainList).join(',');
+		}
+
+		if (params.sidebarMenuConfig !== undefined) {
+			params.sidebarMenuConfig = this.normalizeSidebarMenuConfig(params.sidebarMenuConfig);
+			params.debug = params.sidebarMenuConfig.split(',').includes('debug') ? 1 : 0;
 		}
 
 		if (params.webhookUrl !== undefined) {
@@ -203,7 +277,11 @@ const settingService = {
 	async websiteConfig(c) {
 
 		const settingRow = await this.get(c);
-		const token = await userContext.getToken(c);
+		const authInfo = await this.getRequestAuthInfo(c);
+		const domainList = await this.filterDomainListByAuth(c, settingRow.domainList, authInfo);
+		const visibleDomainList = settingRow.loginDomain === 1 && !authInfo ? [] : domainList;
+		const loginRegisterDomainList = this.resolveLoginRegisterDomainList(settingRow, visibleDomainList);
+		const randomEmailDomainList = this.resolveRandomEmailDomainList(settingRow, visibleDomainList);
 
 		return {
 			register: settingRow.register,
@@ -219,7 +297,11 @@ const settingService = {
 			siteKey: settingRow.siteKey,
 			background: settingRow.background,
 			loginOpacity: settingRow.loginOpacity,
-			domainList: settingRow.loginDomain === 1 && !token ? [] : settingRow.domainList,
+			loginDarkenFactor: settingRow.loginDarkenFactor,
+			domainList: visibleDomainList,
+			authDomainSource: settingRow.authDomainSource,
+			authDomainList: this.normalizeAuthDomainList(settingRow.authDomainList, visibleDomainList).join(','),
+			loginRegisterDomainList,
 			regKey: settingRow.regKey,
 			regVerifyOpen: settingRow.regVerifyOpen,
 			addVerifyOpen: settingRow.addVerifyOpen,
@@ -240,8 +322,132 @@ const settingService = {
 			googleClientId: settingRow.googleClientId,
 			googleSwitch: settingRow.googleSwitch,
 			minEmailPrefix: settingRow.minEmailPrefix,
+			randomEmailSubdomains: settingRow.randomEmailSubdomains,
+			randomEmailLength: settingRow.randomEmailLength,
+			randomEmailMode: settingRow.randomEmailMode,
+			randomEmailDomainSource: settingRow.randomEmailDomainSource,
+			randomEmailDomainList: this.normalizeDomainList(settingRow.randomEmailDomainList, visibleDomainList).join(','),
+			randomEmailAvailableDomainList: randomEmailDomainList,
+			debug: settingRow.debug,
+			sidebarMenuConfig: this.normalizeSidebarMenuConfig(settingRow.sidebarMenuConfig),
 			projectLink: settingRow.projectLink
 		};
+	},
+
+	defaultSidebarMenus() {
+		return [...DEFAULT_SIDEBAR_MENUS];
+	},
+
+	normalizeSidebarMenuConfig(value) {
+		const allowed = new Set(KNOWN_SIDEBAR_MENUS);
+		const rawList = Array.isArray(value) ? value : String(value || '').split(',');
+		const selected = rawList
+			.map(item => String(item || '').trim())
+			.filter(item => allowed.has(item));
+		const unique = Array.from(new Set(selected));
+		return (unique.length ? unique : DEFAULT_SIDEBAR_MENUS).join(',');
+	},
+
+	normalizeRandomEmailMode(value) {
+		const allowed = ['letters', 'numbers', 'symbols'];
+		const parts = String(value || '')
+			.split(',')
+			.map(item => item.trim())
+			.filter(item => allowed.includes(item));
+		const selected = Array.from(new Set(parts));
+		return selected.length ? selected.join(',') : 'letters,numbers';
+	},
+
+	normalizeAuthDomainSource(value) {
+		return this.normalizeDomainSource(value);
+	},
+
+	normalizeAuthDomainList(value, domainList = []) {
+		return this.normalizeDomainList(value, domainList);
+	},
+
+	normalizeDomainSource(value) {
+		return value === 'custom' ? 'custom' : 'cloudflare';
+	},
+
+	normalizeDomainList(value, domainList = []) {
+		const allowed = new Set((Array.isArray(domainList) ? domainList : [])
+			.map(domain => this.normalizeDomain(domain))
+			.filter(Boolean));
+		const rawList = Array.isArray(value) ? value : String(value || '').split(',');
+		const selected = rawList
+			.map(domain => this.normalizeDomain(domain))
+			.filter(domain => domain && allowed.has(domain));
+		return Array.from(new Set(selected));
+	},
+
+	normalizeDomain(domain) {
+		const value = String(domain || '').trim().toLowerCase().replace(/^@/, '');
+		if (!value) return '';
+		return `@${value}`;
+	},
+
+	resolveLoginRegisterDomainList(settingRow, domainList) {
+		const normalizedDomainList = (Array.isArray(domainList) ? domainList : [])
+			.map(domain => this.normalizeDomain(domain))
+			.filter(Boolean);
+		if (this.normalizeAuthDomainSource(settingRow.authDomainSource) !== 'custom') {
+			return normalizedDomainList;
+		}
+
+		const customDomainList = this.normalizeAuthDomainList(settingRow.authDomainList, normalizedDomainList);
+		return customDomainList.length ? customDomainList : normalizedDomainList;
+	},
+
+	resolveRandomEmailDomainList(settingRow, domainList) {
+		const normalizedDomainList = (Array.isArray(domainList) ? domainList : [])
+			.map(domain => this.normalizeDomain(domain))
+			.filter(Boolean);
+		if (this.normalizeDomainSource(settingRow.randomEmailDomainSource) !== 'custom') {
+			return normalizedDomainList;
+		}
+
+		const customDomainList = this.normalizeDomainList(settingRow.randomEmailDomainList, normalizedDomainList);
+		return customDomainList.length ? customDomainList : normalizedDomainList;
+	},
+
+	async getRequestAuthInfo(c) {
+		const jwt = c.req.header(constant.TOKEN_HEADER);
+		if (!jwt || jwt === 'null' || jwt === 'undefined') return null;
+
+		const payload = await JwtUtils.verifyToken(c, jwt);
+		if (!payload?.userId || !payload.token || payload.gen !== constant.AUTH_GEN) return null;
+
+		const authInfo = await c.env.kv.get(KvConst.AUTH_INFO + payload.userId, { type: 'json' });
+		if (!authInfo?.user?.userId || !authInfo.tokens?.includes(payload.token)) return null;
+
+		return authInfo;
+	},
+
+	async filterDomainListByAuth(c, domainList, authInfo) {
+		if (!authInfo?.user?.userId || authInfo.user.email === c.env.admin) {
+			return domainList;
+		}
+
+		const row = await orm(c)
+			.select({ availDomain: role.availDomain })
+			.from(user)
+			.leftJoin(role, eq(role.roleId, user.type))
+			.where(eq(user.userId, authInfo.user.userId))
+			.get();
+
+		const availDomains = String(row?.availDomain || '')
+			.split(',')
+			.map(item => item.trim().toLowerCase())
+			.filter(Boolean);
+
+		if (availDomains.length === 0) {
+			return domainList;
+		}
+
+		return domainList.filter(domain => {
+			return availDomains.includes(String(domain || '').replace(/^@/, '').toLowerCase());
+		});
 	},
 
 };

@@ -86,6 +86,61 @@
             </div>
           </div>
 
+          <div class="settings-card">
+            <div class="card-title">{{ $t('authDomainSetting') }}</div>
+            <div class="card-content">
+              <div class="setting-item">
+                <div>
+                  <span>{{ $t('authDomainSource') }}</span>
+                  <el-tooltip effect="dark" :content="$t('authDomainSourceDesc')">
+                    <Icon class="warning" icon="fe:warning" width="18" height="18"/>
+                  </el-tooltip>
+                </div>
+                <div>
+                  <el-select
+                      class="auth-domain-source-select"
+                      size="small"
+                      v-model="setting.authDomainSource"
+                      @change="changeAuthDomainSource"
+                  >
+                    <el-option
+                        v-for="item in authDomainSourceOptions"
+                        :key="item.value"
+                        :label="item.label"
+                        :value="item.value"
+                    />
+                  </el-select>
+                </div>
+              </div>
+              <div class="setting-item">
+                <div>
+                  <span>{{ $t('authDomainList') }}</span>
+                  <el-tooltip effect="dark" :content="$t('authDomainListDesc')">
+                    <Icon class="warning" icon="fe:warning" width="18" height="18"/>
+                  </el-tooltip>
+                </div>
+                <div>
+                  <el-select
+                      class="auth-domain-list-select"
+                      size="small"
+                      v-model="authDomainList"
+                      multiple
+                      :disabled="setting.authDomainSource !== 'custom'"
+                      :placeholder="$t('select')"
+                      @change="changeAuthDomainList"
+                  >
+                    <el-option
+                        v-for="item in setting.domainList"
+                        :key="item"
+                        :label="item"
+                        :value="item"
+                    />
+                  </el-select>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- Personalization Settings Card -->
           <div class="settings-card">
             <div class="card-title">{{ $t('customization') }}</div>
@@ -103,6 +158,13 @@
                 <div class="title-item"><span>{{ $t('loginBoxOpacity') }}</span></div>
                 <div>
                   <el-input-number size="small" v-model="loginOpacity" @change="opacityChange" :precision="2"
+                                   :step="0.01" :max="1" :min="0"/>
+                </div>
+              </div>
+              <div class="setting-item">
+                <div class="title-item"><span>{{ $t('backgroundDarken') }}</span></div>
+                <div>
+                  <el-input-number size="small" v-model="loginDarkenFactor" @change="darkenChange" :precision="2"
                                    :step="0.01" :max="1" :min="0"/>
                 </div>
               </div>
@@ -215,6 +277,137 @@
                              type="primary">
                     <Icon icon="fluent:settings-48-regular" width="16" height="16"/>
                   </el-button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <div class="card-title">{{ $t('randomEmail') }}</div>
+            <div class="card-content">
+              <div class="setting-item">
+                <div>
+                  <span>{{ $t('randomEmailDomainSource') }}</span>
+                  <el-tooltip effect="dark" :content="$t('randomEmailDomainSourceDesc')">
+                    <Icon class="warning" icon="fe:warning" width="18" height="18"/>
+                  </el-tooltip>
+                </div>
+                <div>
+                  <el-select
+                      class="auth-domain-source-select"
+                      size="small"
+                      v-model="setting.randomEmailDomainSource"
+                      @change="changeRandomEmailDomainSource"
+                  >
+                    <el-option
+                        v-for="item in authDomainSourceOptions"
+                        :key="item.value"
+                        :label="item.label"
+                        :value="item.value"
+                    />
+                  </el-select>
+                </div>
+              </div>
+              <div class="setting-item">
+                <div>
+                  <span>{{ $t('randomEmailDomainList') }}</span>
+                  <el-tooltip effect="dark" :content="$t('randomEmailDomainListDesc')">
+                    <Icon class="warning" icon="fe:warning" width="18" height="18"/>
+                  </el-tooltip>
+                </div>
+                <div>
+                  <el-select
+                      class="auth-domain-list-select"
+                      size="small"
+                      v-model="randomEmailDomainList"
+                      multiple
+                      :disabled="setting.randomEmailDomainSource !== 'custom'"
+                      :placeholder="$t('select')"
+                      @change="changeRandomEmailDomainList"
+                  >
+                    <el-option
+                        v-for="item in setting.domainList"
+                        :key="item"
+                        :label="item"
+                        :value="item"
+                    />
+                  </el-select>
+                </div>
+              </div>
+              <div class="setting-item">
+                <div>
+                  <span>{{ $t('randomEmailLength') }}</span>
+                  <el-tooltip effect="dark" :content="$t('randomEmailLengthDesc')">
+                    <Icon class="warning" icon="fe:warning" width="18" height="18"/>
+                  </el-tooltip>
+                </div>
+                <div>
+                  <el-input-number
+                      class="random-setting-control"
+                      size="small"
+                      v-model="setting.randomEmailLength"
+                      :min="4"
+                      :max="32"
+                      :step="1"
+                      @change="changeField('randomEmailLength', $event)"
+                  />
+                </div>
+              </div>
+              <div class="setting-item">
+                <div><span>{{ $t('randomEmailMode') }}</span></div>
+                <div>
+                  <el-select
+                      class="random-setting-control random-mode-select"
+                      :style="{width: randomEmailModeWidth}"
+                      v-model="randomEmailModeValues"
+                      size="small"
+                      multiple
+                  >
+                    <el-option
+                        v-for="item in randomEmailModeOptions"
+                        :key="item.value"
+                        :label="item.label"
+                        :value="item.value"
+                    />
+                  </el-select>
+                </div>
+              </div>
+              <div class="setting-item">
+                <div>
+                  <span>{{ $t('randomEmailSubdomains') }}</span>
+                  <el-tooltip effect="dark" :content="$t('randomEmailSubdomainsDesc')">
+                    <Icon class="warning" icon="fe:warning" width="18" height="18"/>
+                  </el-tooltip>
+                </div>
+                <div>
+                  <el-input-tag
+                      class="random-subdomain-input"
+                      :style="{width: randomEmailSubdomainsWidth}"
+                      v-model="randomEmailSubdomains"
+                      size="small"
+                      clearable
+                      :placeholder="$t('randomEmailSubdomains')"
+                      @add-tag="randomEmailSubdomainAddTag"
+                      @remove-tag="scheduleSaveRandomEmailSubdomains"
+                      @clear="scheduleSaveRandomEmailSubdomains"
+                  />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-card">
+            <div class="card-title">{{ $t('sidebarControl') }}</div>
+            <div class="card-content sidebar-control">
+              <div class="setting-item" v-for="item in sidebarMenuOptions" :key="item.key">
+                <div>
+                  <span>{{ item.label }}</span>
+                </div>
+                <div>
+                  <el-switch
+                      :model-value="sidebarMenuEnabled(item.key)"
+                      @change="changeSidebarMenu(item.key, $event)"
+                  />
                 </div>
               </div>
             </div>
@@ -941,7 +1134,6 @@ import loading from "@/components/loading/index.vue";
 import {getTextWidth} from "@/utils/text.js";
 import {fileToBase64} from "@/utils/file-utils.js"
 import {useI18n} from 'vue-i18n';
-import axios from "axios";
 
 defineOptions({
   name: 'sys-setting'
@@ -949,7 +1141,6 @@ defineOptions({
 
 const currentVersion = 'v3.6.0'
 const hasUpdate = ref(false)
-let getUpdateErrorCount = 1;
 const {t, locale} = useI18n();
 const firstLoading = ref(true)
 const settingReady = ref(false)
@@ -977,6 +1168,7 @@ const editTitle = ref('')
 const settingLoading = ref(false)
 const clearS3Loading = ref(false)
 const loginOpacity = ref(0)
+const loginDarkenFactor = ref(0)
 const minEmailPrefix = ref(0)
 const emailPrefixFilter = ref([])
 const autoCleanDays = ref(0)
@@ -1047,6 +1239,86 @@ const blackListForm = ref({
   blackFrom: []
 })
 const aiCodeFilter = ref([])
+const randomEmailSubdomains = ref([])
+const authDomainList = ref([])
+const randomEmailDomainList = ref([])
+
+const authDomainSourceOptions = computed(() => [
+  {label: t('authDomainSourceCloudflare'), value: 'cloudflare'},
+  {label: t('authDomainSourceCustom'), value: 'custom'},
+])
+
+const randomEmailModeOptions = computed(() => [
+  {label: t('randomEmailModeLetters'), value: 'letters'},
+  {label: t('randomEmailModeNumbers'), value: 'numbers'},
+  {label: t('randomEmailModeSymbols'), value: 'symbols'},
+])
+
+const defaultSidebarMenus = [
+  'inbox',
+  'send',
+  'draft',
+  'star',
+  'random-email',
+  'shared-email',
+  'setting',
+  'analysis',
+  'user',
+  'all-email',
+  'expired-email',
+  'role',
+  'reg-key',
+  'sys-setting',
+]
+
+const knownSidebarMenus = [...defaultSidebarMenus, 'debug']
+
+const sidebarMenuOptions = computed(() => [
+  {key: 'inbox', label: t('inbox')},
+  {key: 'send', label: t('sent')},
+  {key: 'draft', label: t('drafts')},
+  {key: 'star', label: t('starred')},
+  {key: 'random-email', label: t('randomEmail')},
+  {key: 'shared-email', label: t('sharedEmail')},
+  {key: 'setting', label: t('settings')},
+  {key: 'analysis', label: t('analytics')},
+  {key: 'user', label: t('allUsers')},
+  {key: 'all-email', label: t('allMail')},
+  {key: 'expired-email', label: t('expiredEmail')},
+  {key: 'role', label: t('permissions')},
+  {key: 'reg-key', label: t('inviteCode')},
+  {key: 'sys-setting', label: t('SystemSettings')},
+  {key: 'debug', label: t('debug')},
+])
+
+const randomSettingBaseWidth = 150
+const randomSettingMaxWidth = 360
+
+const randomEmailModeValues = computed({
+  get() {
+    return normalizeRandomEmailModeValue(setting.value.randomEmailMode)
+  },
+  set(value) {
+    if (!settingReady.value || settingLoading.value) return
+    const mode = normalizeRandomEmailModeValue(value).join(',')
+    setting.value.randomEmailMode = mode
+    changeField('randomEmailMode', mode)
+  }
+})
+
+const randomEmailModeWidth = computed(() => {
+  const labels = randomEmailModeValues.value.map(value => {
+    return randomEmailModeOptions.value.find(item => item.value === value)?.label || value
+  })
+  const labelWidth = labels.reduce((total, label) => total + getTextWidth(label, '13px sans-serif'), 0)
+  return randomControlWidth(labelWidth + labels.length * 28 + 48)
+})
+
+const randomEmailSubdomainsWidth = computed(() => {
+  const segments = normalizeRandomEmailSubdomains(randomEmailSubdomains.value)
+  const labelWidth = segments.reduce((total, segment) => total + getTextWidth(segment, '12px sans-serif') + 38, 0)
+  return randomControlWidth(labelWidth + 32)
+})
 
 const tgChatId = ref([])
 const customDomain = ref('')
@@ -1085,7 +1357,6 @@ const tgMsgTextOption = [{label: t('show'), value: 'show'}, {label: t('hide'), v
 const tgMsgLabelWidth = computed(() => locale.value === 'en' ? '120px' : '100px');
 
 getSettings()
-getUpdate()
 
 function maskSiteKey(value) {
   return value ? `${String(value).slice(0, 6)}******` : ''
@@ -1094,10 +1365,11 @@ function maskSiteKey(value) {
 function getSettings() {
   settingReady.value = false
   settingQuery().then(settingData => {
-    setting.value = settingData
-    settingStore.domainList = settingData.domainList;
-    resendTokenForm.domain = setting.value.domainList[0]
+    setting.value = normalizeSettingData(settingData)
+    settingStore.domainList = setting.value.domainList;
+    resendTokenForm.domain = setting.value.domainList[0] || ''
     loginOpacity.value = setting.value.loginOpacity
+    loginDarkenFactor.value = normalizeFactor(setting.value.loginDarkenFactor)
     minEmailPrefix.value = setting.value.minEmailPrefix
     firstLoading.value = false
     backgroundUrl.value = setting.value.background?.startsWith('http') ? setting.value.background : ''
@@ -1110,10 +1382,92 @@ function getSettings() {
     resetEmailPrefix()
     resetBlackList()
     resetAiCodeFilter()
+    resetRandomEmailSubdomains()
+    resetAuthDomainList()
+    resetRandomEmailDomainList()
     nextTick(() => {
       settingReady.value = true
     })
+  }).catch(() => {
+    firstLoading.value = false
   })
+}
+
+function normalizeSettingData(settingData = {}) {
+  const data = {...settingData}
+  data.domainList = Array.isArray(data.domainList) ? data.domainList : []
+  data.resendTokens = data.resendTokens && typeof data.resendTokens === 'object' && !Array.isArray(data.resendTokens) ? data.resendTokens : {}
+  data.emailPrefixFilter = Array.isArray(data.emailPrefixFilter) ? data.emailPrefixFilter : toList(data.emailPrefixFilter)
+  data.randomEmailSubdomains = data.randomEmailSubdomains || ''
+  data.randomEmailLength = Number(data.randomEmailLength) || 10
+  data.randomEmailMode = normalizeRandomEmailModeValue(data.randomEmailMode).join(',')
+  data.randomEmailDomainSource = data.randomEmailDomainSource === 'custom' ? 'custom' : 'cloudflare'
+  data.randomEmailDomainList = normalizeDomainList(data.randomEmailDomainList, data.domainList).join(',')
+  data.randomEmailAvailableDomainList = Array.isArray(data.randomEmailAvailableDomainList) ? data.randomEmailAvailableDomainList : data.domainList
+  data.debug = Number(data.debug) === 1 ? 1 : 0
+  data.sidebarMenuConfig = normalizeSidebarMenuConfig(data.sidebarMenuConfig).join(',')
+  data.authDomainSource = data.authDomainSource === 'custom' ? 'custom' : 'cloudflare'
+  data.authDomainList = normalizeAuthDomainList(data.authDomainList, data.domainList).join(',')
+  data.loginRegisterDomainList = Array.isArray(data.loginRegisterDomainList) ? data.loginRegisterDomainList : data.domainList
+  data.loginOpacity = Number(data.loginOpacity ?? 1)
+  data.loginDarkenFactor = normalizeFactor(data.loginDarkenFactor)
+  data.minEmailPrefix = Number(data.minEmailPrefix) || 1
+  data.addVerifyCount = Number(data.addVerifyCount) || 1
+  data.regVerifyCount = Number(data.regVerifyCount) || 1
+  data.forcePathStyle = data.forcePathStyle ?? 1
+  return data
+}
+
+function toList(value) {
+  if (!value) return []
+  if (Array.isArray(value)) return value
+  return `${value}`.split(',').map(item => item.trim()).filter(Boolean)
+}
+
+function normalizeRandomEmailModeValue(value) {
+  const allowed = ['letters', 'numbers', 'symbols']
+  const rawList = Array.isArray(value) ? value : `${value || ''}`.split(',')
+  const selected = rawList
+      .map(item => String(item).trim())
+      .filter(item => allowed.includes(item))
+  const unique = Array.from(new Set(selected))
+  return unique.length ? unique : ['letters', 'numbers']
+}
+
+function normalizeDomain(value) {
+  const domain = String(value || '').trim().toLowerCase().replace(/^@/, '')
+  return domain ? `@${domain}` : ''
+}
+
+function normalizeAuthDomainList(value, domainList = []) {
+  return normalizeDomainList(value, domainList)
+}
+
+function normalizeDomainList(value, domainList = []) {
+  const allowed = new Set((Array.isArray(domainList) ? domainList : [])
+      .map(normalizeDomain)
+      .filter(Boolean))
+  const rawList = Array.isArray(value) ? value : `${value || ''}`.split(',')
+  return Array.from(new Set(
+      rawList
+          .map(normalizeDomain)
+          .filter(domain => domain && allowed.has(domain))
+  ))
+}
+
+function normalizeSidebarMenuConfig(value) {
+  const allowed = new Set(knownSidebarMenus)
+  const rawList = Array.isArray(value) ? value : `${value || ''}`.split(',')
+  const selected = rawList
+      .map(item => String(item || '').trim())
+      .filter(item => allowed.has(item))
+  const unique = Array.from(new Set(selected))
+  return unique.length ? unique : [...defaultSidebarMenus]
+}
+
+function randomControlWidth(width) {
+  const controlWidth = Math.min(randomSettingMaxWidth, Math.max(randomSettingBaseWidth, Math.ceil(width)))
+  return `${controlWidth}px`
 }
 
 
@@ -1147,7 +1501,7 @@ function resetAddS3Form() {
 
 const resendList = computed(() => {
 
-  let list = Object.keys(setting.value.resendTokens).map(key => {
+  let list = Object.keys(setting.value.resendTokens || {}).map(key => {
     return {
       key: key,
       value: setting.value.resendTokens[key]
@@ -1167,19 +1521,6 @@ const resendList = computed(() => {
   return list;
 });
 
-function getUpdate() {
-  if (getUpdateErrorCount > 5 || !getUpdateErrorCount) return
-  axios.get('https://api.github.com/repos/maillab/cloud-mail/releases/latest').then(({data}) => {
-    hasUpdate.value = data.name !== currentVersion
-    getUpdateErrorCount = 0
-  }).catch(e => {
-    getUpdateErrorCount++
-    setTimeout(() => {
-      getUpdate()
-    }, 2000)
-    console.error('检查更新失败：', e)
-  })
-}
 
 function saveAddVerifyCount() {
   if (!addVerifyCount.value) {
@@ -1301,7 +1642,7 @@ function openForwardRules() {
 
 function emailAddTag(val) {
   const emails = Array.from(new Set(
-      val.split(/[,，]/).map(item => item.trim()).filter(item => item)
+      val.split(/[,，、]/).map(item => item.trim()).filter(item => item)
   ));
 
   forwardEmail.value.splice(forwardEmail.value.length - 1, 1)
@@ -1315,7 +1656,7 @@ function emailAddTag(val) {
 
 function ruleEmailAddTag(val) {
   const emails = Array.from(new Set(
-      val.split(/[,，]/).map(item => item.trim()).filter(item => item)
+      val.split(/[,，、]/).map(item => item.trim()).filter(item => item)
   ));
 
   ruleEmail.value.splice(ruleEmail.value.length - 1, 1)
@@ -1330,7 +1671,7 @@ function ruleEmailAddTag(val) {
 function addChatTag(val) {
 
   const chatIds = Array.from(new Set(
-      val.split(/[,，]/).map(item => item.trim()).filter(item => item)
+      val.split(/[,，、]/).map(item => item.trim()).filter(item => item)
   ));
 
   tgChatId.value.splice(tgChatId.value.length - 1, 1)
@@ -1431,6 +1772,19 @@ function doOpacityChange() {
   editSetting(form, true)
 }
 
+function normalizeFactor(value) {
+  const factor = Number(value ?? 0)
+  if (Number.isNaN(factor)) return 0
+  return Math.min(1, Math.max(0, factor))
+}
+
+function doDarkenChange() {
+  if (!settingReady.value) return
+  const form = {}
+  form.loginDarkenFactor = normalizeFactor(loginDarkenFactor.value)
+  editSetting(form, true)
+}
+
 function resetEmailPrefix() {
   minEmailPrefix.value = setting.value.minEmailPrefix
   emailPrefixFilter.value = setting.value.emailPrefixFilter
@@ -1453,6 +1807,18 @@ function resetAiCodeFilter() {
   aiCodeFilter.value = setting.value.aiCodeFilter ? setting.value.aiCodeFilter.split(',') : []
 }
 
+function resetRandomEmailSubdomains() {
+  randomEmailSubdomains.value = setting.value.randomEmailSubdomains ? setting.value.randomEmailSubdomains.split(',') : []
+}
+
+function resetAuthDomainList() {
+  authDomainList.value = normalizeAuthDomainList(setting.value.authDomainList, setting.value.domainList)
+}
+
+function resetRandomEmailDomainList() {
+  randomEmailDomainList.value = normalizeDomainList(setting.value.randomEmailDomainList, setting.value.domainList)
+}
+
 function saveEmailPrefix() {
   const form = {}
   form.minEmailPrefix = minEmailPrefix.value
@@ -1471,7 +1837,67 @@ function saveAiCodeFilter() {
   editSetting({aiCodeFilter: aiCodeFilter.value + ''})
 }
 
+function saveRandomEmailSubdomains() {
+  const segments = normalizeRandomEmailSubdomains(randomEmailSubdomains.value)
+  randomEmailSubdomains.value = segments
+  editSetting({randomEmailSubdomains: segments + ''})
+}
+
+function changeAuthDomainSource(value) {
+  if (!settingReady.value) return
+  const source = value === 'custom' ? 'custom' : 'cloudflare'
+  setting.value.authDomainSource = source
+  editSetting({authDomainSource: source}, false)
+}
+
+function changeAuthDomainList(value) {
+  if (!settingReady.value) return
+  const domains = normalizeAuthDomainList(value, setting.value.domainList)
+  authDomainList.value = domains
+  setting.value.authDomainList = domains.join(',')
+  editSetting({authDomainList: domains.join(',')}, false)
+}
+
+function changeRandomEmailDomainSource(value) {
+  if (!settingReady.value) return
+  const source = value === 'custom' ? 'custom' : 'cloudflare'
+  setting.value.randomEmailDomainSource = source
+  editSetting({randomEmailDomainSource: source}, true)
+}
+
+function changeRandomEmailDomainList(value) {
+  if (!settingReady.value) return
+  const domains = normalizeDomainList(value, setting.value.domainList)
+  randomEmailDomainList.value = domains
+  setting.value.randomEmailDomainList = domains.join(',')
+  editSetting({randomEmailDomainList: domains.join(',')}, true)
+}
+
+function sidebarMenuEnabled(key) {
+  return normalizeSidebarMenuConfig(setting.value.sidebarMenuConfig).includes(key)
+}
+
+function changeSidebarMenu(key, enabled) {
+  if (!settingReady.value) return
+  const menus = normalizeSidebarMenuConfig(setting.value.sidebarMenuConfig)
+  const next = enabled
+      ? Array.from(new Set([...menus, key]))
+      : menus.filter(item => item !== key)
+  setting.value.sidebarMenuConfig = next.join(',')
+  const form = {sidebarMenuConfig: next.join(',')}
+  if (key === 'debug') {
+    form.debug = enabled ? 1 : 0
+    setting.value.debug = form.debug
+  }
+  editSetting(form, false)
+}
+
 const opacityChange = debounce(doOpacityChange, 1000, {
+  leading: false,
+  trailing: true
+})
+
+const darkenChange = debounce(doDarkenChange, 1000, {
   leading: false,
   trailing: true
 })
@@ -1501,7 +1927,7 @@ function saveBlackList() {
 
 function banEmailAddTag(val) {
   const emails = Array.from(new Set(
-      val.split(/[,，]/).map(item => item.trim()).filter(item => item)
+      val.split(/[,，、]/).map(item => item.trim()).filter(item => item)
   ));
 
   blackListForm.value.blackFrom.splice(blackListForm.value.blackFrom.length - 1, 1)
@@ -1529,7 +1955,7 @@ function autoCleanExcludeAddTag(val) {
 
 function aiCodeFilterAddTag(val) {
   const emails = Array.from(new Set(
-      val.split(/[,，]/).map(item => item.trim()).filter(item => item)
+      val.split(/[,，、]/).map(item => item.trim()).filter(item => item)
   ));
 
   aiCodeFilter.value.splice(aiCodeFilter.value.length - 1, 1)
@@ -1539,6 +1965,35 @@ function aiCodeFilterAddTag(val) {
       aiCodeFilter.value.push(email)
     }
   })
+}
+
+function randomEmailSubdomainAddTag(val) {
+  const segments = Array.from(new Set(
+      val.split(/[,，、]/).map(item => item.trim().toLowerCase()).filter(item => item)
+  ));
+
+  randomEmailSubdomains.value.splice(randomEmailSubdomains.value.length - 1, 1)
+
+  segments.forEach(segment => {
+    if (/^[a-z0-9-]+$/.test(segment) && !randomEmailSubdomains.value.includes(segment)) {
+      randomEmailSubdomains.value.push(segment)
+    }
+  })
+
+  saveRandomEmailSubdomains()
+}
+
+function scheduleSaveRandomEmailSubdomains() {
+  nextTick(saveRandomEmailSubdomains)
+}
+
+function normalizeRandomEmailSubdomains(value) {
+  const list = Array.isArray(value) ? value : `${value || ''}`.split(',')
+  return Array.from(new Set(
+      list
+          .map(item => String(item).trim().toLowerCase())
+          .filter(item => /^[a-z0-9-]+$/.test(item))
+  ))
 }
 
 
@@ -1719,6 +2174,7 @@ function editSetting(settingForm, refreshStatus = true) {
     if (setting.value.manyEmail === 1) {
       accountStore.currentAccountId = userStore.user.account.accountId;
     }
+    settingStore.settings = {...settingStore.settings, ...settingForm}
     if (refreshStatus) {
       getSettings()
     }
@@ -1740,6 +2196,7 @@ function editSetting(settingForm, refreshStatus = true) {
     oauthSettingShow.value = false
   }).catch((e) => {
     loginOpacity.value = setting.value.loginOpacity
+    loginDarkenFactor.value = normalizeFactor(setting.value.loginDarkenFactor)
     setting.value = {...setting.value, ...JSON.parse(backup)}
   }).finally(() => {
     settingLoading.value = false
@@ -2119,6 +2576,28 @@ function editSetting(settingForm, refreshStatus = true) {
 
 .opt-button {
   width: fit-content !important;
+}
+
+.random-setting-control {
+  width: 150px;
+}
+
+.random-subdomain-input {
+  max-width: 100%;
+}
+
+.auth-domain-source-select {
+  width: 150px;
+}
+
+.auth-domain-list-select {
+  width: 240px;
+  max-width: 100%;
+}
+
+.sidebar-control {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
 }
 
 .email-prefix {

@@ -37,7 +37,7 @@ onMounted(() => {
   emailStore.sendScroll = sendScroll;
 })
 
-watch(() => accountStore.currentAccountId, () => {
+watch(() => `${accountStore.currentAccountId}-${Number(accountStore.currentAccount?.allReceive || 0)}`, () => {
   sendScroll.value.refreshList();
 })
 
@@ -52,6 +52,7 @@ watch(
 function jumpContent(email) {
   emailStore.contentData.email = emailStore.toContentEmail(email)
   emailStore.contentData.delType = 'logic'
+  emailStore.contentData.showDelete = true
   emailStore.contentData.showStar = true
   emailStore.contentData.showReply = true
   router.push({name: 'content', params: {mailbox: 'sent'}})
@@ -67,7 +68,7 @@ function cancelStar(email) {
 
 function getEmailList(emailId, size) {
   const accountId =  accountStore.currentAccountId;
-  const allReceive = accountStore.currentAccount.allReceive;
+  const allReceive = Number(accountStore.currentAccount?.allReceive || 0);
   return emailStore.fetchList(full =>
     emailList(accountId, allReceive, emailId, 0, size, 1, full, sendStore.searchParams)
   ).then(data => {
