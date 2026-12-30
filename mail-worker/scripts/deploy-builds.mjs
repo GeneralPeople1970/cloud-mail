@@ -45,7 +45,7 @@ id = "${namespaceId}"
 
   writeFileSync(configPath, config, { flag: 'wx', mode: 0o600 });
   try {
-    const wranglerPath = require.resolve('wrangler/bin/wrangler.js');
+    const wranglerPath = require.resolve('wrangler');
     const result = spawnSync(process.execPath, [wranglerPath, 'deploy', '--config', configPath, '--keep-vars'], {
       cwd: workerDirectory,
       stdio: 'inherit',
